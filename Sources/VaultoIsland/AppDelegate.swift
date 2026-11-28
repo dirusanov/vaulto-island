@@ -19,6 +19,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         source.resume()
         sigtermSource = source
 
+        Branding.enableLaunchAtLoginOnFirstRun()
+
         let island = IslandController()
         island.start()
         self.island = island
@@ -49,7 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.image = NSImage(systemSymbolName: "capsule.fill", accessibilityDescription: "Vaulto Island")
+        item.button?.image = Branding.menuBarIcon()
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu

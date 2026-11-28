@@ -474,7 +474,15 @@ extension CalendarService {
         }
         let later = max(heroStart.addingTimeInterval(45 * 60), now.addingTimeInterval(40 * 60))
         if scenario == "empty" {
-            events = [event("t1", L("Стендап", "Stand-up"), cal.date(byAdding: .day, value: 1, to: todayAt(10, 0))!, 15, indigo, links: [meet])]
+            func dayAt(_ d: Int, _ h: Int, _ m: Int) -> Date { cal.date(byAdding: .day, value: d, to: todayAt(h, m))! }
+            events = [
+                event("t1", L("Стендап", "Stand-up"), dayAt(1, 10, 0), 15, indigo, links: [meet]),
+                event("t2", L("Обед с Аней", "Lunch with Alex"), dayAt(1, 13, 30), 60, orange),
+                event("t3", L("Ревью дизайна", "Design review"), dayAt(2, 11, 0), 45, indigo, links: [zoom]),
+                event("t4", L("1:1 с Марией", "1:1 with Maria"), dayAt(2, 16, 0), 30, teal, links: [meet]),
+                event("t5", L("День рождения мамы", "Mom's birthday"), cal.startOfDay(for: dayAt(3, 0, 0)), 24 * 60, pink, allDay: true),
+                event("t6", L("Планирование спринта", "Sprint planning"), dayAt(3, 10, 0), 60, indigo, links: [zoom]),
+            ].sorted { ($0.start, $0.title) < ($1.start, $1.title) }
             calendarNames = ["Work"]
             authorization = .fullAccess
             tick = now

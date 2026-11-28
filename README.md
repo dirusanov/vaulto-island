@@ -60,6 +60,14 @@
 
 <table>
   <tr>
+    <td width="50%"><img src="docs/screenshots/quiet-day.png" alt="A clear day: time, date and a Calendar button"></td>
+    <td width="50%"><img src="docs/screenshots/upcoming.png" alt="Upcoming events grouped by day"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Nothing on today? Just the time and date — no nagging about Monday</sub></td>
+    <td align="center"><sub>Tap Calendar for the week ahead, grouped by day</sub></td>
+  </tr>
+  <tr>
     <td width="50%"><img src="docs/screenshots/event-details.png" alt="Event details"></td>
     <td width="50%"><img src="docs/screenshots/system.png" alt="CPU, memory and disk"></td>
   </tr>

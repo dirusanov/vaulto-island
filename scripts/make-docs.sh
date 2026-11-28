@@ -6,8 +6,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
-swift build -c release >/dev/null
-BIN="$(swift build -c release --show-bin-path)/VaultoIsland"
+./build.sh >/dev/null 2>&1   # the app bundle: the binary needs Sparkle.framework next to it
+BIN="build/Vaulto Island.app/Contents/MacOS/VaultoIsland"
 RAW="$(mktemp -d)"
 trap 'rm -rf "$RAW"' EXIT
 mkdir -p docs/screenshots
@@ -31,6 +31,8 @@ snap music ISLAND_DEMO=live ISLAND_DEMO_MUSIC=1
 snap system ISLAND_DEMO=1 ISLAND_TAB=system
 snap details ISLAND_DEMO=1 ISLAND_OPEN_EVENT=hero
 snap dictation ISLAND_DEMO=1 ISLAND_DEMO_DICTATION=recording
+snap quiet ISLAND_DEMO=empty
+snap agenda ISLAND_DEMO=empty ISLAND_OPEN_AGENDA=1
 ISLAND_LANG=ru snap russian ISLAND_DEMO=1
 
 C="swift scripts/compose.swift"
@@ -43,4 +45,6 @@ $C shot "$RAW/russian.png" docs/screenshots/russian.png
 $C shot "$RAW/upcoming-compact.png" docs/screenshots/compact-countdown.png 1300
 $C shot "$RAW/live-compact.png" docs/screenshots/compact-live.png 1300
 $C shot "$RAW/dictation-compact.png" docs/screenshots/dictation.png 1300
+$C shot "$RAW/quiet.png" docs/screenshots/quiet-day.png
+$C shot "$RAW/agenda.png" docs/screenshots/upcoming.png
 echo "docs/ updated"

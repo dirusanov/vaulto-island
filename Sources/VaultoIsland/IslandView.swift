@@ -348,7 +348,7 @@ struct IslandHeader: View {
     private var sideWidth: CGFloat {
         let tabsWidth = tabs.count > 1 ? CGFloat(tabs.count) * Self.tabWidth + 4 : 0
         let stats = SystemStats.shared
-        let battery = stats.batteryCharging || (stats.batteryPercent > 0 && stats.batteryPercent <= 20)
+        let battery = !BatteryBadge.demo && (stats.batteryCharging || (stats.batteryPercent > 0 && stats.batteryPercent <= 20))
         let settingsWidth: CGFloat = 26 + (battery ? 8 + 58 : 0)
         return max(tabsWidth, settingsWidth) + 4
     }
@@ -356,10 +356,12 @@ struct IslandHeader: View {
 
 struct BatteryBadge: View {
     @ObservedObject private var stats = SystemStats.shared
+    static let demo = ProcessInfo.processInfo.environment["ISLAND_DEMO"] != nil
 
     var body: some View {
         // В меню-баре батарея и так есть — здесь только когда это важно.
-        if stats.batteryCharging || (stats.batteryPercent > 0 && stats.batteryPercent <= 20) {
+        // В демо-режиме не показываем: настоящая батарея не должна попадать в картинки.
+        if !Self.demo, stats.batteryCharging || (stats.batteryPercent > 0 && stats.batteryPercent <= 20) {
             badge
         }
     }
@@ -514,6 +516,8 @@ struct CalendarTabView: View {
     @ObservedObject private var calendar = CalendarService.shared
     @ObservedObject private var dismissed = DismissedMeetings.shared
     @State private var selected: AgendaEvent?
+    /// Список ближайших событий по дням (кнопка «Календарь» в пустой день).
+    @State private var showAgenda = ProcessInfo.processInfo.environment["ISLAND_OPEN_AGENDA"] != nil
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 15)) { _ in
@@ -530,8 +534,14 @@ struct CalendarTabView: View {
     @ViewBuilder
     private var content: some View {
         if let selected {
+            // «Назад» из деталей возвращает туда, откуда пришли (в список дней или на главный вид).
             EventDetailView(event: selected) {
                 withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) { self.selected = nil }
+            }
+            .transition(.opacity)
+        } else if showAgenda {
+            AgendaView(onOpen: open) {
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) { showAgenda = false }
             }
             .transition(.opacity)
         } else if calendar.authorization != .fullAccess {
@@ -545,7 +555,9 @@ struct CalendarTabView: View {
                     HeroEventCard(event: next) { open(next) }
                     laterList(excluding: next)
                 } else {
-                    QuietDayView(next: calendar.nextEvent) { open($0) }
+                    QuietDayView {
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) { showAgenda = true }
+                    }
                 }
                 if !calendar.allDayToday.isEmpty {
                     AllDayChips(events: calendar.allDayToday)
@@ -831,56 +843,128 @@ struct AllDayChips: View {
     }
 }
 
-/// Сегодня встреч нет — без карточки «встреч больше нет»: тихая строка с датой
-/// и, если есть, ближайшей встречей. Пустота не должна занимать место.
+/// Сегодня встреч нет: только «сейчас» — время, день недели, дата — и кнопка «Календарь»,
+/// которая открывает ближайшие события по дням. Будущие встречи сами не лезут в глаза.
 struct QuietDayView: View {
-    let next: AgendaEvent?
-    var onOpen: (AgendaEvent) -> Void
+    var onCalendar: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
-            Text(today)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Island.secondary)
-                .lineLimit(1)
-                .fixedSize()
-            if let next {
-                Circle().fill(Island.fillStrong).frame(width: 3, height: 3)
-                Circle()
-                    .fill(next.color.map { Color(cgColor: $0) } ?? .white.opacity(0.4))
-                    .frame(width: 6, height: 6)
-                Text(nextLine(next))
-                    .font(.system(size: 12, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(Island.tertiary)
-                    .lineLimit(1)
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(Fmt.time(context.date))
+                        .font(.system(size: 30, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                    Text(Self.day(context.date))
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Island.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Button(action: onCalendar) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "calendar").font(.system(size: 11, weight: .semibold))
+                        Text(L("Календарь", "Calendar")).font(.system(size: 12, weight: .semibold))
+                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(Island.tertiary)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: 30)
+                    .background(Capsule().fill(Island.fillStrong))
+                    .fixedSize()
+                }
+                .buttonStyle(PressableStyle())
+                .help(L("Ближайшие события", "Upcoming events"))
             }
-            Spacer(minLength: 0)
+            .padding(.horizontal, 2)
         }
-        .padding(.horizontal, 2)
-        .frame(height: 26)
-        .contentShape(Rectangle())
-        .onTapGesture { if let next { onOpen(next) } }
     }
 
-    private var today: String {
+    /// «Суббота, 28 ноября» / «Saturday, November 28».
+    static func day(_ date: Date) -> String {
         let f = DateFormatter()
         f.locale = AppSettings.shared.locale
         f.setLocalizedDateFormatFromTemplate("EEEEdMMMM")
-        return f.string(from: Date()).capitalizedFirst
+        return f.string(from: date).capitalizedFirst
+    }
+}
+
+/// Ближайшие события на неделю, по дням: «Сегодня», «Завтра», «Понедельник, 30 ноября».
+struct AgendaView: View {
+    var onOpen: (AgendaEvent) -> Void
+    var onBack: () -> Void
+    @ObservedObject private var calendar = CalendarService.shared
+
+    private var days: [(day: Date, events: [AgendaEvent])] {
+        let now = Date()
+        let cal = Calendar.current
+        let upcoming = calendar.events.filter {
+            $0.end > now && !$0.declined && !calendar.isMeetingDismissed($0)
+                && $0.start < cal.startOfDay(for: now).addingTimeInterval(7 * 86400)
+        }
+        let grouped = Dictionary(grouping: upcoming) { cal.startOfDay(for: max($0.start, now)) }
+        return grouped.keys.sorted().map { day in
+            (day, grouped[day]!.sorted { ($0.isAllDay ? 0 : 1, $0.start) < ($1.isAllDay ? 0 : 1, $1.start) })
+        }
     }
 
-    private func nextLine(_ event: AgendaEvent) -> String {
-        let day: String
-        if Calendar.current.isDateInTomorrow(event.start) {
-            day = L("Завтра", "Tomorrow")
-        } else {
-            let f = DateFormatter()
-            f.locale = AppSettings.shared.locale
-            f.setLocalizedDateFormatFromTemplate("EEE")
-            day = f.string(from: event.start).capitalizedFirst
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Button(action: onBack) {
+                    HStack(spacing: 3) {
+                        Image(systemName: "chevron.left").font(.system(size: 10, weight: .bold))
+                        Text(L("Назад", "Back")).font(.system(size: 12, weight: .medium))
+                    }
+                    .foregroundStyle(Island.secondary)
+                }
+                .buttonStyle(PressableStyle())
+                Spacer()
+                Text(L("Ближайшие события", "Upcoming"))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Island.tertiary)
+            }
+            .padding(.horizontal, 2)
+
+            let days = self.days
+            if days.isEmpty {
+                Text(L("На неделю вперёд ничего нет", "Nothing in the next 7 days"))
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Island.secondary)
+                    .padding(.vertical, 10)
+                    .padding(.horizontal, 2)
+            } else {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(days, id: \.day) { group in
+                            Text(title(group.day))
+                                .font(.system(size: 11, weight: .bold))
+                                .kerning(0.4)
+                                .foregroundStyle(Island.tertiary)
+                                .padding(.top, 8)
+                                .padding(.horizontal, 2)
+                            ForEach(group.events) { event in
+                                if event.isAllDay {
+                                    AllDayChips(events: [event]).padding(.vertical, 2)
+                                } else {
+                                    EventRow(event: event) { onOpen(event) }
+                                        .padding(.horizontal, -6)
+                                }
+                            }
+                        }
+                    }
+                }
+                .frame(maxHeight: 230)
+            }
         }
-        return "\(day) \(Fmt.time(event.start)) · \(event.title)"
+    }
+
+    private func title(_ day: Date) -> String {
+        let cal = Calendar.current
+        if cal.isDateInToday(day) { return L("СЕГОДНЯ", "TODAY") }
+        if cal.isDateInTomorrow(day) { return L("ЗАВТРА", "TOMORROW") }
+        return QuietDayView.day(day).uppercased()
     }
 }
 

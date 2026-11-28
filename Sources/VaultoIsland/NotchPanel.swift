@@ -97,6 +97,7 @@ final class IslandState: ObservableObject {
 
     static let traceRect = ProcessInfo.processInfo.environment["ISLAND_TRACE_RECT"] != nil
     static let showNotch = ProcessInfo.processInfo.environment["ISLAND_SHOW_NOTCH"] != nil
+    static let snapshotMode = ProcessInfo.processInfo.environment["ISLAND_SNAPSHOT_COMPACT"] != nil
 
     static func spring(_ opening: Bool) -> Animation { opening ? openSpring : closeSpring }
 
@@ -422,6 +423,8 @@ final class IslandWindowController {
     }
 
     private func evaluatePointer() {
+        // Снимки для README: остров не должен раскрываться от настоящего курсора.
+        if IslandState.snapshotMode { return }
         let mouse = NSEvent.mouseLocation
         let rect = islandScreenRect
         // Свёрнутый остров ловим чуть шире: по краю экрана и на пару пунктов вокруг.

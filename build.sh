@@ -23,6 +23,9 @@ cp "$BIN/VaultoIsland" "$APP/Contents/MacOS/VaultoIsland"
 # MediaRemoteAdapter (BSD 3-Clause, https://github.com/ungive/mediaremote-adapter):
 # a perl script plus a framework that expose Now Playing on macOS 15.4+.
 cp -R vendor/runtime/MediaRemoteAdapter.framework "$APP/Contents/Frameworks/"
+# Sparkle (MIT): in-app updates. The SwiftPM artifact is a universal framework.
+ditto .build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework \
+  "$APP/Contents/Frameworks/Sparkle.framework"
 cp vendor/runtime/mediaremote-adapter.pl "$APP/Contents/Resources/"
 cp Resources/VaultoIsland.icns "$APP/Contents/Resources/VaultoIsland.icns"
 
@@ -44,6 +47,15 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSHumanReadableCopyright</key><string>MIT License · github.com/dirusanov/vaulto-island</string>
+  <key>SUFeedURL</key><string>https://github.com/dirusanov/vaulto-island/releases/latest/download/appcast.xml</string>
+  <key>SUPublicEDKey</key><string>aAVX7n6xgyyBcGYxZE4QQFYoTekouDpuZtROygkPNLY=</string>
+  <key>SUEnableAutomaticChecks</key><true/>
+  <key>SUScheduledCheckInterval</key><integer>86400</integer>
+  <key>SUAutomaticallyUpdate</key><false/>
+  <key>SUAllowsAutomaticUpdates</key><false/>
+  <key>SUSendProfileInfo</key><false/>
+  <key>SURequireSignedFeed</key><true/>
+  <key>SUVerifyUpdateBeforeExtraction</key><true/>
   <key>NSAppleEventsUsageDescription</key><string>Vaulto Island switches to the browser tab that is playing when you click the player. It only looks at tab titles.</string>
   <key>NSCameraUsageDescription</key><string>Vaulto Island shows a mirror so you can check your camera before a call. Video never leaves your Mac.</string>
   <key>NSCalendarsUsageDescription</key><string>Vaulto Island shows your upcoming events from the calendars connected to macOS (Google, iCloud, Exchange).</string>
@@ -54,13 +66,26 @@ PLIST
 
 IDENTITY="${SIGN_IDENTITY-$(security find-identity -v -p codesigning 2>/dev/null | grep -m1 'Developer ID Application' | sed -E 's/.*"(.*)"/\1/' || true)}"
 FRAMEWORK="$APP/Contents/Frameworks/MediaRemoteAdapter.framework"
+SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
+
+# Inside-out signing. Sparkle's Downloader keeps its own entitlements.
+sign_sparkle() {
+  local id="$1"; shift
+  codesign --force --sign "$id" "$@" "$SPARKLE/Versions/B/XPCServices/Installer.xpc"
+  codesign --force --sign "$id" "$@" --preserve-metadata=entitlements "$SPARKLE/Versions/B/XPCServices/Downloader.xpc"
+  codesign --force --sign "$id" "$@" "$SPARKLE/Versions/B/Autoupdate"
+  codesign --force --sign "$id" "$@" "$SPARKLE/Versions/B/Updater.app"
+  codesign --force --sign "$id" "$@" "$SPARKLE"
+}
 
 if [ -n "${IDENTITY}" ]; then
+  sign_sparkle "${IDENTITY}" --options runtime --timestamp
   codesign --force --options runtime --timestamp --sign "${IDENTITY}" "$FRAMEWORK"
   codesign --force --options runtime --timestamp \
     --entitlements VaultoIsland.entitlements --sign "${IDENTITY}" "$APP"
   echo "signed: ${IDENTITY}"
 else
+  sign_sparkle - --timestamp=none
   codesign --force --sign - --timestamp=none "$FRAMEWORK"
   codesign --force --sign - --timestamp=none --entitlements VaultoIsland.entitlements "$APP"
   echo "signed: ad-hoc"

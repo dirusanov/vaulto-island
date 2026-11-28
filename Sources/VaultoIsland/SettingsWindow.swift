@@ -134,6 +134,27 @@ private struct SettingsRoot<Content: View>: View {
 
 // MARK: - Panes
 
+private struct UpdatesSection: View {
+    @ObservedObject private var updates = UpdateManager.shared
+
+    var body: some View {
+        Section {
+            Toggle(L("Проверять обновления автоматически", "Check for updates automatically"),
+                   isOn: Binding(get: { updates.automaticallyChecksForUpdates },
+                                 set: { updates.setAutomaticChecks($0) }))
+                .disabled(!updates.isStarted)
+            LabeledContent(L("Версия", "Version") + " " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")) {
+                Button(L("Проверить обновления…", "Check for Updates…")) { updates.checkForUpdates() }
+                    .disabled(updates.isStarted && !updates.canCheckForUpdates)
+            }
+        } footer: {
+            Text(L("Обновления подписаны и проверяются перед установкой. Устанавливаются, только когда вы нажмёте «Установить».",
+                   "Updates are signed and verified before installing, and only install when you click Install."))
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
 private struct GeneralPane: View {
     @EnvironmentObject private var settings: AppSettings
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
@@ -161,6 +182,7 @@ private struct GeneralPane: View {
                         }
                     }
             }
+            UpdatesSection()
         }
         .safeAreaInset(edge: .bottom) {
             HStack {

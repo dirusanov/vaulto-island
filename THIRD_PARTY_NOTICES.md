@@ -15,3 +15,9 @@ Meeting-link patterns in `Sources/VaultoIsland/MeetingLinks.swift` are derived f
 [leits/MeetingBar](https://github.com/leits/MeetingBar).
 
 MIT License — see the [MeetingBar license](https://github.com/leits/MeetingBar/blob/master/LICENSE).
+
+## Sparkle
+
+In-app updates use [Sparkle](https://sparkle-project.org) 2.10.0, bundled as
+`Sparkle.framework`. MIT License — see the
+[Sparkle license](https://github.com/sparkle-project/Sparkle/blob/2.x/LICENSE).

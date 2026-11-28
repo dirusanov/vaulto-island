@@ -9,7 +9,7 @@
 <p align="center">
   <b>Your MacBook notch, finally useful.</b><br>
   A native Dynamic Island for macOS: next meeting countdown, one-click join, music, system stats.<br>
-  Free and open source. No account, no tracking, no network calls of its own.
+  Free and open source. No account, no tracking — the only thing it fetches is its own update check.
 </p>
 
 <p align="center">
@@ -33,7 +33,7 @@
 - **Works with the calendars you already have.** Google, iCloud, Exchange, Outlook — anything added in *System Settings → Internet Accounts*. No OAuth, no Google Cloud project, nothing to sign in to.
 - **Knows 50+ meeting services.** Google Meet, Zoom, Teams, Webex, Slack, Jitsi, Whereby, Around, FaceTime and many more — including regional ones like Yandex Telemost and VK Calls. Zoom and Teams open straight in their apps.
 - **Feels native.** One spring for the whole island, no jumping windows, no overshoot. Clicks next to the island pass through to the menu bar.
-- **Private.** Everything stays on your Mac. The app never talks to a server — not even for updates.
+- **Private.** Everything stays on your Mac. The only request the app makes is a daily check for a new version on GitHub — no analytics, no account.
 
 ## What it does
 
@@ -93,12 +93,12 @@
 brew install --cask dirusanov/tap/vaulto-island
 ```
 
-Update later with `brew upgrade --cask vaulto-island`.
+The app updates itself (it checks daily and asks before installing); `brew upgrade --cask vaulto-island` works too.
 
 **Or download the app:**
 
 1. [Download Vaulto Island (zip)](https://github.com/dirusanov/vaulto-island/releases/latest/download/Vaulto-Island.zip) — it unzips itself in Safari.
-2. Drag **Vaulto Island.app** to *Applications* and open it. It's signed with Developer ID and notarized by Apple, so it opens like any App Store app.
+2. Open **Vaulto Island.app** — if it's not in *Applications* yet, it offers to move itself there. It's signed with Developer ID and notarized by Apple, so it opens like any App Store app.
 
 **First launch:** allow **Calendar** access when asked — that's the only permission it needs. The island lives in your notch and in the menu bar (a screen with the island and the Vaulto bolt); there's no Dock icon. It starts automatically when you log in — turn that off in *Settings → General* if you like.
 
@@ -148,12 +148,12 @@ Deeper design notes (in Russian): [docs/DEVELOPMENT-NOTES.ru.md](docs/DEVELOPMEN
 
 Vaulto Island never records audio itself. The dictation indicator only listens for state notifications from Vaulto Note.
 
-No analytics, no crash reporting, no network requests made by Vaulto Island itself. Opening a meeting link simply hands it to your browser or the meeting app.
+No analytics, no crash reporting. The only network request Vaulto Island makes itself is the update check: once a day it downloads a small signed feed from GitHub Releases (turn it off in *Settings → General*). Opening a meeting link simply hands it to your browser or the meeting app.
 
 ## Roadmap
 
 - [x] Homebrew cask (`dirusanov/tap`)
-- [ ] Auto-updates (Sparkle)
+- [x] Auto-updates (Sparkle)
 - [ ] Music-only compact wings polish, lyrics
 - [ ] Drag-and-drop shelf for files
 - [ ] More languages — PRs welcome

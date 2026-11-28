@@ -20,6 +20,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         sigtermSource = source
 
         Branding.enableLaunchAtLoginOnFirstRun()
+        AppLocation.refreshLoginItem()
+        UpdateManager.shared.start()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { AppLocation.offerMoveIfNeeded() }
 
         let island = IslandController()
         island.start()
@@ -102,11 +105,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let settings = NSMenuItem(title: L("Настройки…", "Settings…"), action: #selector(openSettings), keyEquivalent: ",")
         settings.target = self
         menu.addItem(settings)
+        let updates = NSMenuItem(title: L("Проверить обновления…", "Check for Updates…"), action: #selector(checkForUpdates), keyEquivalent: "")
+        updates.target = self
+        menu.addItem(updates)
         menu.addItem(.separator())
 
         let quit = NSMenuItem(title: L("Выйти из Vaulto Island", "Quit Vaulto Island"), action: #selector(quit), keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)
+    }
+
+    @objc func checkForUpdates() {
+        UpdateManager.shared.checkForUpdates()
     }
 
     @objc func openSettings() {

@@ -199,8 +199,12 @@ struct IslandExpandedView: View {
     @Environment(\.notchHeight) private var notchHeight
     @ObservedObject private var nav = IslandNav.shared
     @ObservedObject private var dictation = DictationService.shared
+    @ObservedObject private var calendar = CalendarService.shared
 
     private var showsPlayer: Bool { settings.mediaPlayer && media.nowPlaying != nil }
+
+    /// Календарю сегодня нечего сказать — рядом с плеером он не нужен, плеер на всю ширину.
+    private var playerOnly: Bool { showsPlayer && tab == .calendar && !calendar.hasAgendaToday }
 
     private var availableTabs: [IslandTab] {
         var tabs: [IslandTab] = [.calendar]
@@ -231,11 +235,16 @@ struct IslandExpandedView: View {
             }
 
             HStack(alignment: .top, spacing: Island.columnGap) {
-                if showsPlayer {
+                if playerOnly {
+                    PlayerColumn()
+                        .frame(minWidth: Island.singleWidth - 2 * Island.padding, maxWidth: .infinity)
+                        .transition(.opacity)
+                } else if showsPlayer {
                     PlayerColumn()
                         .frame(width: Island.playerColumn)
                         .transition(.opacity)
                 }
+                if !playerOnly {
                 Group {
                     switch tab {
                     case .calendar: CalendarTabView()
@@ -251,6 +260,7 @@ struct IslandExpandedView: View {
                 .frame(maxHeight: .infinity, alignment: .top)
                 .transition(.opacity)
                 .id(tab)
+                }
             }
             .fixedSize(horizontal: false, vertical: true)
         }
@@ -516,7 +526,7 @@ struct CalendarTabView: View {
                     HeroEventCard(event: next) { open(next) }
                     laterList(excluding: next)
                 } else {
-                    FreeDayView(next: calendar.nextEvent)
+                    QuietDayView(next: calendar.nextEvent) { open($0) }
                 }
                 if !calendar.allDayToday.isEmpty {
                     AllDayChips(events: calendar.allDayToday)
@@ -802,33 +812,43 @@ struct AllDayChips: View {
     }
 }
 
-/// Пустой день — не пустота, а ответ «когда дальше».
-struct FreeDayView: View {
+/// Сегодня встреч нет — без карточки «встреч больше нет»: тихая строка с датой
+/// и, если есть, ближайшей встречей. Пустота не должна занимать место.
+struct QuietDayView: View {
     let next: AgendaEvent?
+    var onOpen: (AgendaEvent) -> Void
 
     var body: some View {
-        HStack(spacing: 11) {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 20))
-                .foregroundStyle(Island.join.opacity(0.9))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(L("Сегодня встреч больше нет", "No more meetings today"))
-                    .font(.system(size: 14, weight: .semibold))
-                if let next {
-                    Text(nextLine(next))
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Island.secondary)
-                        .lineLimit(1)
-                } else {
-                    Text(L("Впереди свободно", "Nothing scheduled ahead"))
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Island.secondary)
-                }
+        HStack(spacing: 8) {
+            Text(today)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Island.secondary)
+                .lineLimit(1)
+                .fixedSize()
+            if let next {
+                Circle().fill(Island.fillStrong).frame(width: 3, height: 3)
+                Circle()
+                    .fill(next.color.map { Color(cgColor: $0) } ?? .white.opacity(0.4))
+                    .frame(width: 6, height: 6)
+                Text(nextLine(next))
+                    .font(.system(size: 12, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(Island.tertiary)
+                    .lineLimit(1)
             }
             Spacer(minLength: 0)
         }
-        .padding(12)
-        .background(Island.card())
+        .padding(.horizontal, 2)
+        .frame(height: 26)
+        .contentShape(Rectangle())
+        .onTapGesture { if let next { onOpen(next) } }
+    }
+
+    private var today: String {
+        let f = DateFormatter()
+        f.locale = AppSettings.shared.locale
+        f.setLocalizedDateFormatFromTemplate("EEEEdMMMM")
+        return f.string(from: Date()).capitalizedFirst
     }
 
     private func nextLine(_ event: AgendaEvent) -> String {
@@ -838,10 +858,10 @@ struct FreeDayView: View {
         } else {
             let f = DateFormatter()
             f.locale = AppSettings.shared.locale
-            f.setLocalizedDateFormatFromTemplate("EEEE")
-            day = f.string(from: event.start).capitalized
+            f.setLocalizedDateFormatFromTemplate("EEE")
+            day = f.string(from: event.start).capitalizedFirst
         }
-        return "\(day), \(Fmt.time(event.start)) · \(event.title)"
+        return "\(day) \(Fmt.time(event.start)) · \(event.title)"
     }
 }
 

@@ -306,6 +306,13 @@ final class CalendarService: ObservableObject {
         Task { await refresh(force: true) }
     }
 
+    /// Есть ли что показать про сегодня. Без доступа к календарю — да: нужна подсказка про доступ.
+    var hasAgendaToday: Bool {
+        guard authorization == .fullAccess else { return true }
+        if let next = nextEvent, Calendar.current.isDateInToday(next.start) || next.start <= Date() { return true }
+        return !hiddenActive.isEmpty || !allDayToday.isEmpty
+    }
+
     var allDayToday: [AgendaEvent] {
         events.filter { $0.isAllDay && Calendar.current.isDateInToday($0.start) }
     }
@@ -466,6 +473,13 @@ extension CalendarService {
                         isVideoCall: !links.isEmpty)
         }
         let later = max(heroStart.addingTimeInterval(45 * 60), now.addingTimeInterval(40 * 60))
+        if scenario == "empty" {
+            events = [event("t1", L("Стендап", "Stand-up"), cal.date(byAdding: .day, value: 1, to: todayAt(10, 0))!, 15, indigo, links: [meet])]
+            calendarNames = ["Work"]
+            authorization = .fullAccess
+            tick = now
+            return
+        }
         events = [
             event("hero", L("Дизайн-ревью: онбординг", "Design review: onboarding"), heroStart, 45, indigo,
                   links: [meet, zoom], notes: L("Финальные макеты и тексты первого запуска.",

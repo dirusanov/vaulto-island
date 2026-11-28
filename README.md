@@ -79,7 +79,7 @@
 | 🔔 **Gentle reminders** | 10 and 5 minutes before (configurable) the island bounces (or peeks for 2.5 s) with a soft trackpad tap. It never steals focus. |
 | 🪞 **Camera mirror** | Check your hair before the call — right from the notch. The camera runs only while the mirror is visible. |
 | 🎙 **Dictation** | With [Vaulto Note](https://github.com/dirusanov/vaulto-note-mac) (free offline Whisper dictation), the notch shows a red dot, your voice level and a timer while you speak, then a checkmark when the text lands. |
-| 🎵 **Now Playing** | Artwork and equalizer in the notch, full controls when expanded. Click the cover to jump to what's playing — the app, or the exact browser tab (Chrome, Brave, Edge, Arc, Safari…). |
+| 🎵 **Now Playing** | Artwork and equalizer in the notch, full controls when expanded. Click the cover to jump to what's playing — the app, or the exact browser tab (Chrome, Brave, Edge, Arc, Safari…). Some sites ignore next/previous from outside the browser (YouTube on a single video); the island notices and offers to open the tab instead. |
 | 📊 **System** | CPU, memory, free disk; battery appears only when charging or low. |
 | 🗓 **Your calendars only** | Hide work or family calendars from the island in Settings. Declined, all-day and 4-hour “blocks” are never treated as meetings. |
 | 🌍 **English & Russian** | Follows your system language, switchable on the fly. 12/24-hour time as in macOS. |

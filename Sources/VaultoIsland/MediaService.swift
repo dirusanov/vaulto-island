@@ -176,8 +176,53 @@ final class MediaService: ObservableObject {
 
     // MRMediaRemoteCommand: 2 = togglePlayPause, 4 = nextTrack, 5 = previousTrack
     func togglePlayPause() { send(2) }
-    func nextTrack() { send(4) }
-    func previousTrack() { send(5) }
+    func nextTrack() { sendChecked(4) }
+    func previousTrack() { sendChecked(5) }
+
+    /// Плеер не отреагировал на «следующий/предыдущий». Так бывает в браузере: команда
+    /// доходит, но сайт её молча игнорирует (YouTube на одиночном видео). Карточка
+    /// показывает подсказку «откройте вкладку», а не делает вид, что всё сработало.
+    @Published private(set) var ignoredCommand = false
+    private var ignoredTask: Task<Void, Never>?
+
+    /// Отправить команду и через 1,5 с спросить у macOS свежее состояние: сменился трек
+    /// или (для «предыдущего») позиция ушла в начало — значит, сработало.
+    private func sendChecked(_ commandID: Int) {
+        guard let paths = adapterPaths, let before = nowPlaying else { return send(commandID) }
+        send(commandID)
+        let script = paths.script, framework = paths.framework
+        let beforeTitle = before.title
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1.5) {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+            proc.arguments = [script, framework, "get", "--now"]
+            let out = Pipe()
+            proc.standardOutput = out
+            proc.standardError = FileHandle.nullDevice
+            guard (try? proc.run()) != nil else { return }
+            let data = out.fileHandleForReading.readDataToEndOfFile()
+            proc.waitUntilExit()
+            let info = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+            let title = info["title"] as? String ?? ""
+            let position = info["elapsedTimeNow"] as? Double ?? .greatestFiniteMagnitude
+            let worked = title != beforeTitle || (commandID == 5 && position < 4)
+            Task { @MainActor in
+                log("media: команда \(commandID) \(worked ? "сработала" : "проигнорирована плеером")")
+                guard !worked, self.nowPlaying?.title == beforeTitle else { return }
+                self.showIgnored()
+            }
+        }
+    }
+
+    func showIgnored(seconds: Double = 4) {
+        ignoredTask?.cancel()
+        ignoredCommand = true
+        ignoredTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            self.ignoredCommand = false
+        }
+    }
 
     // MARK: - Stream parsing
 
@@ -364,10 +409,12 @@ final class MediaService: ObservableObject {
 
 extension MediaService {
     func loadDemo() {
-        let long = ProcessInfo.processInfo.environment["ISLAND_DEMO_MUSIC"] == "long"
+        let mode = ProcessInfo.processInfo.environment["ISLAND_DEMO_MUSIC"]
+        let long = mode == "long"
+        if mode == "ignored" { showIgnored(seconds: 600) }  // подсказка «не переключает» для снимков
         nowPlaying = NowPlaying(title: long ? "Glass Harbor (Extended Night Mix) — Live at the Northern Lights Festival, Reykjavík 2026" : "Glass Harbor",
                                 artist: "Lumen Drive", album: long ? "Night Ferries: The Complete Sessions, Remastered" : "Night Ferries",
-                                bundleID: "com.apple.Music", playing: true, elapsed: 74, duration: 213,
+                                bundleID: mode == "ignored" ? "com.brave.Browser" : "com.apple.Music", playing: true, elapsed: 74, duration: 213,
                                 artwork: Self.demoArtwork())
     }
 

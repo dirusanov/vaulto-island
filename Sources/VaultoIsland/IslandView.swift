@@ -1067,8 +1067,33 @@ struct PlayerColumn: View {
 
                 Spacer(minLength: 0)
 
-                TimelineView(.periodic(from: .now, by: 1)) { _ in
-                    progress(now)
+                if media.ignoredCommand {
+                    // Сайт не переключает трек по команде извне — честно говорим и даём выход.
+                    Button { MediaSource.reveal(now) } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "info.circle.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text(ignoredText(now))
+                                .font(.system(size: 11, weight: .medium))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                            Spacer(minLength: 4)
+                            Text(L("Открыть", "Open"))
+                                .font(.system(size: 11, weight: .semibold))
+                            Image(systemName: "arrow.up.forward")
+                                .font(.system(size: 9, weight: .bold))
+                        }
+                        .foregroundStyle(Island.secondary)
+                        .padding(.horizontal, 10)
+                        .frame(height: 26)
+                        .background(Capsule().fill(Island.fillStrong))
+                    }
+                    .buttonStyle(PressableStyle())
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                } else {
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        progress(now)
+                    }
                 }
 
                 HStack(spacing: 22) {
@@ -1081,6 +1106,7 @@ struct PlayerColumn: View {
             }
             .padding(12)
             .frame(maxHeight: .infinity, alignment: .top)
+            .animation(.easeOut(duration: 0.2), value: media.ignoredCommand)
             .background(
                 ZStack {
                     // Обложка, размытая в фон карточки — плеер окрашен в цвет музыки.
@@ -1186,6 +1212,14 @@ struct PlayerColumn: View {
         let total = Int(seconds.rounded())
         if total >= 3600 { return String(format: "%d:%02d:%02d", total / 3600, total / 60 % 60, total % 60) }
         return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
+    private func ignoredText(_ now: NowPlaying) -> String {
+        let app = MediaSource.appName(of: now)
+        let isBrowser = MediaSource.chromium.contains(MediaSource.owner(of: now))
+            || MediaSource.safari.contains(MediaSource.owner(of: now))
+        if isBrowser { return L("Сайт не переключает отсюда", "This site ignores skip") }
+        return app.map { L("\($0) не переключает отсюда", "\($0) ignores skip") } ?? L("Плеер не переключает отсюда", "The player ignores skip")
     }
 
     private func control(_ symbol: String, size: CGFloat, action: @escaping () -> Void) -> some View {

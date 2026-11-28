@@ -50,7 +50,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             if let raw = env["ISLAND_TEST_SEND"], let command = Int(raw) {
                 log("media: тестовая команда \(command)")
-                MediaService.shared.send(command)
+                switch command {
+                case 4: MediaService.shared.nextTrack()      // с проверкой «сработало ли»
+                case 5: MediaService.shared.previousTrack()
+                default: MediaService.shared.send(command)
+                }
             }
         }
 

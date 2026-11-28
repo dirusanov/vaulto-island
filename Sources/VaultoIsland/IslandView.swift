@@ -302,7 +302,7 @@ struct IslandHeader: View {
                                 Image(systemName: item.symbol)
                                     .font(.system(size: 11, weight: .semibold))
                                     .foregroundStyle(item == tab ? Island.primary : Island.tertiary)
-                                    .frame(width: 32, height: 22)
+                                    .frame(width: IslandHeader.tabWidth, height: 22)
                                     .background {
                                         if item == tab {
                                             Capsule()
@@ -337,6 +337,20 @@ struct IslandHeader: View {
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
+        // Остров не должен быть уже «вырез + обе стороны шапки»: иначе вкладки слева
+        // заезжают под физический вырез и прячутся за камерой MacBook.
+        .frame(minWidth: notchWidth + 8 + 2 * sideWidth)
+    }
+
+    static let tabWidth: CGFloat = 28
+
+    /// Ширина самой широкой стороны шапки: вкладки слева или батарея с шестерёнкой справа.
+    private var sideWidth: CGFloat {
+        let tabsWidth = tabs.count > 1 ? CGFloat(tabs.count) * Self.tabWidth + 4 : 0
+        let stats = SystemStats.shared
+        let battery = stats.batteryCharging || (stats.batteryPercent > 0 && stats.batteryPercent <= 20)
+        let settingsWidth: CGFloat = 26 + (battery ? 8 + 58 : 0)
+        return max(tabsWidth, settingsWidth) + 4
     }
 }
 

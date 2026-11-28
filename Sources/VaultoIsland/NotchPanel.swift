@@ -96,6 +96,7 @@ final class IslandState: ObservableObject {
     static let closeSpring = Animation.spring(response: 0.45, dampingFraction: 1.0)
 
     static let traceRect = ProcessInfo.processInfo.environment["ISLAND_TRACE_RECT"] != nil
+    static let showNotch = ProcessInfo.processInfo.environment["ISLAND_SHOW_NOTCH"] != nil
 
     static func spring(_ opening: Bool) -> Animation { opening ? openSpring : closeSpring }
 
@@ -146,6 +147,16 @@ struct IslandRootView: View {
                 }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .overlay(alignment: .top) {
+            // ISLAND_SHOW_NOTCH=1: красная рамка там, где физический вырез. Снимки окна его не видят,
+            // а под ним прячется всё, что туда залезло.
+            if IslandState.showNotch {
+                Rectangle()
+                    .fill(.red.opacity(0.35))
+                    .frame(width: state.notchSize.width, height: state.notchSize.height)
+                    .allowsHitTesting(false)
+            }
+        }
     }
 
     private var island: some View {

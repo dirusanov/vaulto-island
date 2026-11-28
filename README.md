@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/banner.png" alt="Vaulto Islet — a free, open-source Dynamic Island for your MacBook notch" width="100%">
+  <img src="docs/banner.png" alt="Vaulto Island — a free, open-source Dynamic Island for your MacBook notch" width="100%">
 </p>
 
-<h1 align="center">Vaulto Islet</h1>
+<h1 align="center">Vaulto Island</h1>
 
 <p align="center">
   <b>Your MacBook notch, finally useful.</b><br>
@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/dirusanov/vaulto-islet/releases/latest"><img src="https://img.shields.io/github/v/release/dirusanov/vaulto-islet?label=Download&style=for-the-badge&color=0066FF" alt="Download"></a>
+  <a href="https://github.com/dirusanov/vaulto-island/releases/latest"><img src="https://img.shields.io/github/v/release/dirusanov/vaulto-island?label=Download&style=for-the-badge&color=0066FF" alt="Download"></a>
 </p>
 
 <p align="center">
@@ -19,13 +19,13 @@
   <img src="https://img.shields.io/badge/Apple%20Silicon%20%2B%20Intel-universal-000" alt="Universal binary">
   <img src="https://img.shields.io/badge/Swift-SwiftUI-F05138?logo=swift&logoColor=white" alt="Swift">
   <img src="https://img.shields.io/badge/notarized-Developer%20ID-0066FF" alt="Notarized">
-  <img src="https://img.shields.io/github/license/dirusanov/vaulto-islet" alt="MIT license">
-  <img src="https://img.shields.io/github/stars/dirusanov/vaulto-islet?style=social" alt="Stars">
+  <img src="https://img.shields.io/github/license/dirusanov/vaulto-island" alt="MIT license">
+  <img src="https://img.shields.io/github/stars/dirusanov/vaulto-island?style=social" alt="Stars">
 </p>
 
 ---
 
-## Why Vaulto Islet
+## Why Vaulto Island
 
 - **Never miss a call.** The notch counts down to your next meeting — `12:05`, then a green pulsing `0:42`, then a shrinking ring while it runs. Hover and hit **Join**.
 - **Works with the calendars you already have.** Google, iCloud, Exchange, Outlook — anything added in *System Settings → Internet Accounts*. No OAuth, no Google Cloud project, nothing to sign in to.
@@ -84,22 +84,22 @@
 
 ## Install
 
-1. Download **Vaulto-Islet-x.y.z.zip** from the [latest release](https://github.com/dirusanov/vaulto-islet/releases/latest).
-2. Unzip and drag **Vaulto Islet.app** to *Applications*. The app is signed with Developer ID and notarized by Apple.
-3. Launch it and allow **Calendar** access. Islet lives in the notch and in the menu bar (capsule icon) — there is no Dock icon.
+1. Download **Vaulto-Island-x.y.z.zip** from the [latest release](https://github.com/dirusanov/vaulto-island/releases/latest).
+2. Unzip and drag **Vaulto Island.app** to *Applications*. The app is signed with Developer ID and notarized by Apple.
+3. Launch it and allow **Calendar** access. Vaulto Island lives in the notch and in the menu bar (capsule icon) — there is no Dock icon.
 4. Optional: *Settings → General → Open at login*.
 
-> **Calendars missing?** Islet reads what macOS Calendar sees. Add your Google/Outlook account in *System Settings → Internet Accounts* and make sure Calendar.app shows the events.
+> **Calendars missing?** Vaulto Island reads what macOS Calendar sees. Add your Google/Outlook account in *System Settings → Internet Accounts* and make sure Calendar.app shows the events.
 
 ## Build from source
 
 Requires macOS 14+ and Xcode 16 (Swift 6 toolchain).
 
 ```bash
-git clone https://github.com/dirusanov/vaulto-islet.git
-cd vaulto-islet
-./build.sh                       # → build/Vaulto Islet.app (universal, signed if you have a Developer ID)
-open "build/Vaulto Islet.app"
+git clone https://github.com/dirusanov/vaulto-island.git
+cd vaulto-island
+./build.sh                       # → build/Vaulto Island.app (universal, signed if you have a Developer ID)
+open "build/Vaulto Island.app"
 ```
 
 No Developer ID? The script falls back to ad-hoc signing, which is fine for running locally.
@@ -109,8 +109,8 @@ No Developer ID? The script falls back to ad-hoc signing, which is fine for runn
 Made-up events and music, no calendar access needed — great for UI work and screenshots:
 
 ```bash
-ISLET_DEMO=1 ISLET_DEMO_MUSIC=1 .build/release/Islet     # a meeting in 6 minutes + music
-ISLET_DEMO=live .build/release/Islet                     # a meeting in progress
+ISLAND_DEMO=1 ISLAND_DEMO_MUSIC=1 .build/release/VaultoIsland     # a meeting in 6 minutes + music
+ISLAND_DEMO=live .build/release/VaultoIsland                     # a meeting in progress
 scripts/make-docs.sh                                     # regenerate every image in docs/
 ```
 
@@ -130,7 +130,7 @@ Deeper design notes (in Russian): [docs/DEVELOPMENT-NOTES.ru.md](docs/DEVELOPMEN
 | Calendars | Show upcoming events and meeting links | Yes |
 | Camera | The mirror tab, only while it's open | No |
 
-No analytics, no crash reporting, no network requests made by Islet itself. Opening a meeting link simply hands it to your browser or the meeting app.
+No analytics, no crash reporting, no network requests made by Vaulto Island itself. Opening a meeting link simply hands it to your browser or the meeting app.
 
 ## Roadmap
 
@@ -142,7 +142,7 @@ No analytics, no crash reporting, no network requests made by Islet itself. Open
 
 ## Part of the Vaulto family
 
-Vaulto Islet is a sibling of **[Vaulto Note for Mac](https://github.com/dirusanov/vaulto-note-mac)** — free, offline Whisper dictation: hold a key, speak, and the text appears in any app. Same principles: native, private, open source.
+Vaulto Island is a sibling of **[Vaulto Note for Mac](https://github.com/dirusanov/vaulto-note-mac)** — free, offline Whisper dictation: hold a key, speak, and the text appears in any app. Same principles: native, private, open source.
 
 ## Contributing
 

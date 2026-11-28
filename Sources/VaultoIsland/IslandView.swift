@@ -185,7 +185,7 @@ enum IslandTab: String, CaseIterable {
 @MainActor
 final class IslandNav: ObservableObject {
     static let shared = IslandNav()
-    @Published var tab: IslandTab = ProcessInfo.processInfo.environment["ISLET_TAB"].flatMap(IslandTab.init) ?? .calendar
+    @Published var tab: IslandTab = ProcessInfo.processInfo.environment["ISLAND_TAB"].flatMap(IslandTab.init) ?? .calendar
 
     func show(_ tab: IslandTab) {
         withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) { self.tab = tab }
@@ -482,8 +482,8 @@ struct CalendarTabView: View {
             content
         }
         .onAppear {
-            // Тестовый хук: ISLET_OPEN_EVENT=<id> — сразу открыть детали события (для снимков без мыши).
-            if selected == nil, let id = ProcessInfo.processInfo.environment["ISLET_OPEN_EVENT"] {
+            // Тестовый хук: ISLAND_OPEN_EVENT=<id> — сразу открыть детали события (для снимков без мыши).
+            if selected == nil, let id = ProcessInfo.processInfo.environment["ISLAND_OPEN_EVENT"] {
                 selected = calendar.events.first { $0.id == id }
             }
         }
@@ -730,7 +730,7 @@ struct EventRow: View {
     var onOpen: () -> Void
     @State private var hover = false
     /// Снимки для README не должны ловить настоящий курсор.
-    private static let snapshotting = ProcessInfo.processInfo.environment["ISLET_SNAPSHOT"] != nil
+    private static let snapshotting = ProcessInfo.processInfo.environment["ISLAND_SNAPSHOT"] != nil
 
     var body: some View {
         HStack(spacing: 10) {

@@ -93,7 +93,7 @@ final class IslandState: ObservableObject {
     static let openSpring = Animation.spring(response: 0.4, dampingFraction: 0.92)
     static let closeSpring = Animation.spring(response: 0.45, dampingFraction: 1.0)
 
-    static let traceRect = ProcessInfo.processInfo.environment["ISLET_TRACE_RECT"] != nil
+    static let traceRect = ProcessInfo.processInfo.environment["ISLAND_TRACE_RECT"] != nil
 
     static func spring(_ opening: Bool) -> Animation { opening ? openSpring : closeSpring }
 

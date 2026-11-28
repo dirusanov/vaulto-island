@@ -14,5 +14,5 @@ jobs:
         run: SIGN_IDENTITY="" ./build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: Vaulto-Islet-${{ github.sha }}
-          path: build/Vaulto Islet.app
+          name: Vaulto-Island-${{ github.sha }}
+          path: build/Vaulto Island.app

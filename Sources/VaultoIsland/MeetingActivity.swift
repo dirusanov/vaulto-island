@@ -75,10 +75,10 @@ extension CalendarService {
         return upcoming.map(MeetingActivity.init)
     }
 
-    /// `ISLET_FAKE_MEETING=<сек до начала>` (отрицательное — уже идёт), длительность 30 мин.
+    /// `ISLAND_FAKE_MEETING=<сек до начала>` (отрицательное — уже идёт), длительность 30 мин.
     /// Только для проверки вида, календарь не трогает.
     static let fakeMeetingEvent: AgendaEvent? = {
-        guard let raw = ProcessInfo.processInfo.environment["ISLET_FAKE_MEETING"],
+        guard let raw = ProcessInfo.processInfo.environment["ISLAND_FAKE_MEETING"],
               let offset = Double(raw) else { return nil }
         let start = Date().addingTimeInterval(offset)
         let links = [URL(string: "https://example.ktalk.ru/ixo68qe9ua14")!,

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds, notarizes and zips a release: build/release/Vaulto-Islet-<version>.zip
+# Builds, notarizes and zips a release: build/release/Vaulto-Island-<version>.zip
 #
 #   scripts/package-release.sh
 #
@@ -11,9 +11,9 @@ cd "$(dirname "$0")/.."
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 PROFILE="${NOTARY_PROFILE:-vaulto-notary}"
 VERSION="$(cat VERSION)"
-APP="build/Vaulto Islet.app"
+APP="build/Vaulto Island.app"
 OUT="build/release"
-ZIP="$OUT/Vaulto-Islet-$VERSION.zip"
+ZIP="$OUT/Vaulto-Island-$VERSION.zip"
 
 ./build.sh
 SIGNATURE="$(codesign -dvv "$APP" 2>&1)"

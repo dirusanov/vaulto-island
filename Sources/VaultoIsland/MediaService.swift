@@ -349,7 +349,7 @@ final class MediaService: ObservableObject {
     }
 }
 
-// MARK: - Demo (`ISLET_DEMO_MUSIC=1`)
+// MARK: - Demo (`ISLAND_DEMO_MUSIC=1`)
 
 extension MediaService {
     func loadDemo() {

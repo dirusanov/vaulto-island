@@ -177,7 +177,7 @@ final class CalendarService: ObservableObject {
         if let fake = Self.fakeMeetingEvent {
             events = (events + [fake]).sorted { ($0.start, $0.title) < ($1.start, $1.title) }
         }
-        if ProcessInfo.processInfo.environment["ISLET_DUMP_EVENTS"] != nil {
+        if ProcessInfo.processInfo.environment["ISLAND_DUMP_EVENTS"] != nil {
             for event in mapped where !event.links.isEmpty {
                 log("event «\(event.title)» \(event.start) meeting=\(event.meetingURL?.absoluteString ?? "—") links=\(event.links.map(\.absoluteString))")
             }
@@ -260,7 +260,7 @@ final class CalendarService: ObservableObject {
 
     // MARK: - Debug hooks (driven by env vars, never by normal UI)
 
-    /// `ISLET_SEED_TEST=1` — create a throwaway event 10 minutes from now.
+    /// `ISLAND_SEED_TEST=1` — create a throwaway event 10 minutes from now.
     func seedTestEvent() {
         guard authorization == .fullAccess else {
             log("seed skipped: no calendar access")
@@ -272,11 +272,11 @@ final class CalendarService: ObservableObject {
         }
         let event = EKEvent(eventStore: store)
         event.calendar = calendar
-        event.title = "Тест Islet"
-        let offset = Double(ProcessInfo.processInfo.environment["ISLET_SEED_MIN"] ?? "") ?? 10
+        event.title = "Тест Vaulto Island"
+        let offset = Double(ProcessInfo.processInfo.environment["ISLAND_SEED_MIN"] ?? "") ?? 10
         event.startDate = Date().addingTimeInterval(offset * 60)
         event.endDate = event.startDate.addingTimeInterval(30 * 60)
-        event.notes = "Проверка ссылки на встречу: https://meet.google.com/islet-smoke-test"
+        event.notes = "Проверка ссылки на встречу: https://meet.google.com/island-smoke-test"
         do {
             try store.save(event, span: .thisEvent)
             log("seeded test event in «\(calendar.title)»")
@@ -286,7 +286,7 @@ final class CalendarService: ObservableObject {
         Task { await refresh(force: true) }
     }
 
-    /// `ISLET_CLEAN_TEST=1` — delete every event whose title is the test marker.
+    /// `ISLAND_CLEAN_TEST=1` — delete every event whose title is the test marker.
     func removeTestEvents() {
         guard authorization == .fullAccess else { return }
         let predicate = store.predicateForEvents(
@@ -294,7 +294,7 @@ final class CalendarService: ObservableObject {
             end: Date().addingTimeInterval(2 * 86400),
             calendars: nil
         )
-        let marks = store.events(matching: predicate).filter { $0.title == "Тест Islet" }
+        let marks = store.events(matching: predicate).filter { $0.title == "Тест Vaulto Island" }
         for mark in marks {
             do {
                 try store.remove(mark, span: .thisEvent)
@@ -443,7 +443,7 @@ func log(_ line: String) {
     FileHandle.standardError.write("[\(stamp)] \(line)\n".data(using: .utf8)!)
 }
 
-// MARK: - Demo data (`ISLET_DEMO=1`): screenshots and UI work without touching real calendars
+// MARK: - Demo data (`ISLAND_DEMO=1`): screenshots and UI work without touching real calendars
 
 extension CalendarService {
     func loadDemo() {
@@ -451,7 +451,7 @@ extension CalendarService {
         let cal = Calendar.current
         func at(_ minutes: Double) -> Date { now.addingTimeInterval(minutes * 60) }
         func todayAt(_ h: Int, _ m: Int) -> Date { cal.date(bySettingHour: h, minute: m, second: 0, of: now) ?? now }
-        let scenario = ProcessInfo.processInfo.environment["ISLET_DEMO"] ?? "1"
+        let scenario = ProcessInfo.processInfo.environment["ISLAND_DEMO"] ?? "1"
         // Hero meeting: "live" — 18 min in; default — starts in 6 min.
         let heroStart = scenario == "live" ? at(-18) : at(6)
         let indigo = NSColor.systemIndigo.cgColor, teal = NSColor.systemTeal.cgColor

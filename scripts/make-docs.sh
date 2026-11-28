@@ -7,7 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 swift build -c release >/dev/null
-BIN="$(swift build -c release --show-bin-path)/Islet"
+BIN="$(swift build -c release --show-bin-path)/VaultoIsland"
 RAW="$(mktemp -d)"
 trap 'rm -rf "$RAW"' EXIT
 mkdir -p docs/screenshots
@@ -15,8 +15,8 @@ mkdir -p docs/screenshots
 # snap <name> [VAR=value…] — expanded and compact snapshots of one scenario
 snap() {
   local name=$1; shift
-  env ISLET_LANG="${ISLET_LANG:-en}" ISLET_HOLD_OPEN=1 \
-      ISLET_SNAPSHOT="$RAW/$name.png" ISLET_SNAPSHOT_COMPACT="$RAW/$name-compact.png" \
+  env ISLAND_LANG="${ISLAND_LANG:-en}" ISLAND_HOLD_OPEN=1 \
+      ISLAND_SNAPSHOT="$RAW/$name.png" ISLAND_SNAPSHOT_COMPACT="$RAW/$name-compact.png" \
       "$@" "$BIN" >/dev/null 2>&1 &
   local pid=$!
   for _ in $(seq 1 80); do [ -f "$RAW/$name.png" ] && break; sleep 0.25; done
@@ -25,12 +25,12 @@ snap() {
   [ -f "$RAW/$name.png" ] || { echo "snapshot failed: $name" >&2; exit 1; }
 }
 
-snap upcoming ISLET_DEMO=1
-snap live ISLET_DEMO=live
-snap music ISLET_DEMO=live ISLET_DEMO_MUSIC=1
-snap system ISLET_DEMO=1 ISLET_TAB=system
-snap details ISLET_DEMO=1 ISLET_OPEN_EVENT=hero
-ISLET_LANG=ru snap russian ISLET_DEMO=1
+snap upcoming ISLAND_DEMO=1
+snap live ISLAND_DEMO=live
+snap music ISLAND_DEMO=live ISLAND_DEMO_MUSIC=1
+snap system ISLAND_DEMO=1 ISLAND_TAB=system
+snap details ISLAND_DEMO=1 ISLAND_OPEN_EVENT=hero
+ISLAND_LANG=ru snap russian ISLAND_DEMO=1
 
 C="swift scripts/compose.swift"
 $C banner "$RAW/music.png" "$RAW/music-compact.png" docs/banner.png

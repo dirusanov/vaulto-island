@@ -2,14 +2,14 @@
 import PackageDescription
 
 let package = Package(
-    name: "Islet",
+    name: "VaultoIsland",
     platforms: [.macOS(.v14)],
     dependencies: [],
     targets: [
         .executableTarget(
-            name: "Islet",
+            name: "VaultoIsland",
             dependencies: [],
-            path: "Sources/Islet"
+            path: "Sources/VaultoIsland"
         )
     ],
     // Swift 5 mode: strict-concurrency diagnostics stay warnings, so the app builds

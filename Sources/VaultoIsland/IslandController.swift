@@ -27,14 +27,14 @@ final class IslandController {
     func start() {
         SystemStats.shared.start()
         let env = ProcessInfo.processInfo.environment
-        if env["ISLET_DEMO"] != nil {
+        if env["ISLAND_DEMO"] != nil {
             CalendarService.shared.loadDemo()
         } else {
             CalendarService.shared.start()
         }
-        if env["ISLET_DEMO_MUSIC"] != nil {
+        if env["ISLAND_DEMO_MUSIC"] != nil {
             MediaService.shared.loadDemo()
-        } else if env["ISLET_DEMO"] == nil {
+        } else if env["ISLAND_DEMO"] == nil {
             MediaService.shared.start()
         }
 
@@ -42,7 +42,7 @@ final class IslandController {
             self?.presentReminder(event: event, lead: lead)
         }
 
-        holdOpen = ProcessInfo.processInfo.environment["ISLET_HOLD_OPEN"] != nil
+        holdOpen = ProcessInfo.processInfo.environment["ISLAND_HOLD_OPEN"] != nil
         guard let screen = IslandWindowController.preferredScreen() else { return }
         window.show(on: screen)
     }
@@ -91,21 +91,21 @@ final class IslandController {
     }
 
     func expandAndSnapshot(path: String) {
-        holdOpen = ProcessInfo.processInfo.environment["ISLET_HOLD_OPEN"] != nil
+        holdOpen = ProcessInfo.processInfo.environment["ISLAND_HOLD_OPEN"] != nil
         window.pinned = holdOpen
         withAnimation(nil) { state.expanded = true }
 
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(1.2))
             snapshot(to: path)
-            if let second = ProcessInfo.processInfo.environment["ISLET_SNAPSHOT_2"], !second.isEmpty {
+            if let second = ProcessInfo.processInfo.environment["ISLAND_SNAPSHOT_2"], !second.isEmpty {
                 try? await Task.sleep(for: .milliseconds(600))
                 snapshot(to: second)
             }
-            if let every = ProcessInfo.processInfo.environment["ISLET_SNAPSHOT_EVERY"],
+            if let every = ProcessInfo.processInfo.environment["ISLAND_SNAPSHOT_EVERY"],
                let seconds = Double(every), seconds > 0 {
                 self.liveSnapshotTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: true) { _ in
-                    Task { @MainActor in self.snapshot(to: "/tmp/islet-live.png") }
+                    Task { @MainActor in self.snapshot(to: "/tmp/island-live.png") }
                 }
             }
         }

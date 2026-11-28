@@ -11,7 +11,7 @@ Full text: [vendor/runtime/LICENSE-mediaremote-adapter](vendor/runtime/LICENSE-m
 
 ## MeetingBar
 
-Meeting-link patterns in `Sources/Islet/MeetingLinks.swift` are derived from
+Meeting-link patterns in `Sources/VaultoIsland/MeetingLinks.swift` are derived from
 [leits/MeetingBar](https://github.com/leits/MeetingBar).
 
 MIT License — see the [MeetingBar license](https://github.com/leits/MeetingBar/blob/master/LICENSE).

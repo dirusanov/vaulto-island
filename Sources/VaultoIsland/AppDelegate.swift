@@ -27,29 +27,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let env = ProcessInfo.processInfo.environment
 
         // Снимок свёрнутого острова — до любых раскрытий.
-        if let compactPath = env["ISLET_SNAPSHOT_COMPACT"], !compactPath.isEmpty {
+        if let compactPath = env["ISLAND_SNAPSHOT_COMPACT"], !compactPath.isEmpty {
             island.snapshotCompact(path: compactPath)
         }
 
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(4))
-            if env["ISLET_CLEAN_TEST"] != nil {
+            if env["ISLAND_CLEAN_TEST"] != nil {
                 CalendarService.shared.removeTestEvents()
             }
-            if env["ISLET_SEED_TEST"] != nil {
+            if env["ISLAND_SEED_TEST"] != nil {
                 CalendarService.shared.seedTestEvent()
             }
-            if let snapshotPath = env["ISLET_SNAPSHOT"], !snapshotPath.isEmpty {
+            if let snapshotPath = env["ISLAND_SNAPSHOT"], !snapshotPath.isEmpty {
                 island.expandAndSnapshot(path: snapshotPath)
             }
-            if let raw = env["ISLET_TEST_SEND"], let command = Int(raw) {
+            if let raw = env["ISLAND_TEST_SEND"], let command = Int(raw) {
                 log("media: тестовая команда \(command)")
                 MediaService.shared.send(command)
             }
         }
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.image = NSImage(systemSymbolName: "capsule.fill", accessibilityDescription: "Islet")
+        item.button?.image = NSImage(systemSymbolName: "capsule.fill", accessibilityDescription: "Vaulto Island")
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu
@@ -64,7 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 Task { await CalendarService.shared.refresh(force: true) }
             }
 
-        if env["ISLET_OPEN_SETTINGS"] != nil { openSettings() }
+        if env["ISLAND_OPEN_SETTINGS"] != nil { openSettings() }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -94,7 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(settings)
         menu.addItem(.separator())
 
-        let quit = NSMenuItem(title: L("Выйти из Vaulto Islet", "Quit Vaulto Islet"), action: #selector(quit), keyEquivalent: "q")
+        let quit = NSMenuItem(title: L("Выйти из Vaulto Island", "Quit Vaulto Island"), action: #selector(quit), keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)
     }
@@ -114,7 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         appMenu.addItem(settings)
         appMenu.addItem(.separator())
         appMenu.addItem(NSMenuItem(title: L("Закрыть окно", "Close Window"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
-        let quit = NSMenuItem(title: L("Выйти из Vaulto Islet", "Quit Vaulto Islet"), action: #selector(quit), keyEquivalent: "q")
+        let quit = NSMenuItem(title: L("Выйти из Vaulto Island", "Quit Vaulto Island"), action: #selector(quit), keyEquivalent: "q")
         quit.target = self
         appMenu.addItem(quit)
         appItem.submenu = appMenu

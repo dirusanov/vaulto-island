@@ -110,7 +110,7 @@ case "banner":
         backdrop(rect, islandWidth: islandWidth(expanded))
         place(expanded, centerX: rect.midX, top: rect.maxY, height: contentHeight(expanded) + 24)
         // title block
-        let title = NSAttributedString(string: "Vaulto Islet", attributes: [
+        let title = NSAttributedString(string: "Vaulto Island", attributes: [
             .font: NSFont.systemFont(ofSize: 120, weight: .bold), .foregroundColor: NSColor.white])
         let tagline = NSAttributedString(string: "A free, open-source Dynamic Island for your MacBook notch", attributes: [
             .font: NSFont.systemFont(ofSize: 50, weight: .medium), .foregroundColor: NSColor(white: 1, alpha: 0.78)])

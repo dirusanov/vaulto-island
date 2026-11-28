@@ -96,7 +96,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.center()
-        window.setFrameAutosaveName("IsletSettings")
+        window.setFrameAutosaveName("VaultoIslandSettings")
         self.window = window
         self.tabs = tabs
         relabel()
@@ -162,7 +162,7 @@ private struct GeneralPane: View {
         .safeAreaInset(edge: .bottom) {
             HStack {
                 Spacer()
-                Button(L("Выйти из Vaulto Islet", "Quit Vaulto Islet")) { NSApp.terminate(nil) }
+                Button(L("Выйти из Vaulto Island", "Quit Vaulto Island")) { NSApp.terminate(nil) }
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 16)
@@ -312,7 +312,7 @@ private struct AboutPane: View {
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable()
                 .frame(width: 84, height: 84)
-            Text("Vaulto Islet").font(.title2.weight(.semibold))
+            Text("Vaulto Island").font(.title2.weight(.semibold))
             Text(L("Версия", "Version") + " " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"))
                 .foregroundStyle(.secondary)
             Text(L("Динамический остров для MacBook: встречи, музыка, система.\nБесплатно и с открытым кодом. Часть экосистемы Vaulto.",
@@ -321,9 +321,9 @@ private struct AboutPane: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             HStack(spacing: 14) {
-                Link("GitHub", destination: URL(string: "https://github.com/dirusanov/vaulto-islet")!)
+                Link("GitHub", destination: URL(string: "https://github.com/dirusanov/vaulto-island")!)
                 Link(L("Сообщить о проблеме", "Report an issue"),
-                     destination: URL(string: "https://github.com/dirusanov/vaulto-islet/issues")!)
+                     destination: URL(string: "https://github.com/dirusanov/vaulto-island/issues")!)
                 Link("Vaulto Note", destination: URL(string: "https://github.com/dirusanov/vaulto-note-mac")!)
             }
             .font(.callout)

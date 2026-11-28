@@ -1,4 +1,4 @@
-// Draws the Vaulto Islet icon: a dark squircle with the island and a Vaulto-blue dot. Запуск: swift Resources/make-icon.swift <out.iconset>
+// Draws the Vaulto Island icon: a dark squircle with the island and a Vaulto-blue dot. Запуск: swift Resources/make-icon.swift <out.iconset>
 import AppKit
 let out = CommandLine.arguments[1]
 try? FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)

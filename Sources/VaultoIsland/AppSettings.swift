@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// Все пользовательские настройки Islet (UserDefaults). Меняются из окна настроек и применяются сразу.
+/// Все пользовательские настройки Vaulto Island (UserDefaults). Меняются из окна настроек и применяются сразу.
 @MainActor
 final class AppSettings: ObservableObject {
     static let shared = AppSettings()
@@ -68,14 +68,16 @@ final class AppSettings: ObservableObject {
         mirrorTab = get("mirrorTab", true)
     }
 
-    /// Personal builds used the bundle id `local.islet`; carry their settings over once.
+    /// Earlier builds were "Islet" (`local.islet`) and "Vaulto Islet" (`com.vaulto.islet`);
+    /// carry their settings over once. Keys keep the historical `islet.` prefix.
     private static func migrateFromLocalBuild() {
         let store = UserDefaults.standard
-        guard Bundle.main.bundleIdentifier != "local.islet",
-              !store.bool(forKey: "islet.migrated"),
-              let old = UserDefaults(suiteName: "local.islet")?.dictionaryRepresentation() else { return }
-        for (key, value) in old where key.hasPrefix("islet.") && store.object(forKey: key) == nil {
-            store.set(value, forKey: key)
+        guard !store.bool(forKey: "islet.migrated") else { return }
+        for domain in ["com.vaulto.islet", "local.islet"] where domain != Bundle.main.bundleIdentifier {
+            guard let old = UserDefaults(suiteName: domain)?.dictionaryRepresentation() else { continue }
+            for (key, value) in old where key.hasPrefix("islet.") && key != "islet.migrated" && store.object(forKey: key) == nil {
+                store.set(value, forKey: key)
+            }
         }
         store.set(true, forKey: "islet.migrated")
     }
@@ -86,7 +88,7 @@ final class AppSettings: ObservableObject {
 
     /// Язык, которым реально говорит интерфейс.
     var lang: Language {
-        if let forced = ProcessInfo.processInfo.environment["ISLET_LANG"].flatMap(Language.init), forced != .system {
+        if let forced = ProcessInfo.processInfo.environment["ISLAND_LANG"].flatMap(Language.init), forced != .system {
             return forced
         }
         switch language {

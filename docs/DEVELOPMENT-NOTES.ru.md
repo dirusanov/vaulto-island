@@ -1,4 +1,4 @@
-# Islet — заметки разработчика (RU)
+# Vaulto Island — заметки разработчика (RU)
 
 > Внутренние заметки по архитектуре и решениям. Пользовательская документация — в [README](../README.md).
 
@@ -19,7 +19,7 @@
   «набухание».
 - Пружины: открытие response 0.4 / damping 0.92 (без перелёта), закрытие 0.45 / 1.0. Наведение
   расширяет саму чёлку на 10x3 pt, а не масштабирует остров: масштаб «отыгрывал» назад уже на
-  раскрытом острове, и тот заметно сжимался. Проверка: `ISLET_TRACE_RECT=1` пишет размер по кадрам.
+  раскрытом острове, и тот заметно сжимался. Проверка: `ISLAND_TRACE_RECT=1` пишет размер по кадрам.
 - Закрытие: курсор ушёл дальше 12–14 pt от края и не вернулся за 300 мс. Опрос курсора 20 Гц
   только пока остров раскрыт, в покое 4 Гц (плюс глобальный монитор движения мыши).
 - Напоминание «прибивает» остров открытым (`pinned`), пока его не закрыли.
@@ -52,8 +52,8 @@
 - Зеркало: вкладка с камерой (AVCaptureSession, отзеркалено). Камера работает только пока вкладка
   видна; при сворачивании вкладка сбрасывается на календарь. Нужны `NSCameraUsageDescription`
   и entitlement `com.apple.security.device.camera`.
-- Тестовые хуки: `ISLET_FAKE_MEETING=<сек>` (встреча с Контур.Толк + Телемост),
-  `ISLET_OPEN_EVENT=<id>` (сразу детали), `ISLET_TAB=mirror|system`, `ISLET_DUMP_EVENTS=1`.
+- Тестовые хуки: `ISLAND_FAKE_MEETING=<сек>` (встреча с Контур.Толк + Телемост),
+  `ISLAND_OPEN_EVENT=<id>` (сразу детали), `ISLAND_TAB=mirror|system`, `ISLAND_DUMP_EVENTS=1`.
 
 ## Настройки и язык
 
@@ -81,7 +81,7 @@
   последняя минута — красным. При смене стадии остров «подпрыгивает». Встреча важнее музыки.
   Не показываются: весь день, отклонённые, длиннее 4 ч; встречи подряд — за минуту до конца
   текущей уже следующая. Кончилась раньше / не иду — крестик на карточке встречи в раскрытом
-  острове (`DismissedMeetings`, ключ id+начало, хранится в UserDefaults до конца встречи). Проверка вида: `ISLET_FAKE_MEETING=<сек до начала>` (минус — уже идёт).
+  острове (`DismissedMeetings`, ключ id+начало, хранится в UserDefaults до конца встречи). Проверка вида: `ISLAND_FAKE_MEETING=<сек до начала>` (минус — уже идёт).
 - Плеер — не вкладка, а постоянная карточка сверху: обложка или превью видео, название,
   исполнитель, прогресс, кнопки «назад / пауза / вперёд», крестик. Виден при любом разделе,
   пока что-то играет. Обложка приходит base64 из адаптера и декодируется в фоне.
@@ -111,8 +111,8 @@
 ## Сборка и запуск
 
 ```sh
-./build.sh                 # соберёт build/Islet.app и подпишет Developer ID
-open build/Islet.app
+./build.sh                 # соберёт "build/Vaulto Island.app" и подпишет Developer ID
+open "build/Vaulto Island.app"
 ```
 
 Требуется полный Xcode (не CommandLineTools): `swift build` из CLT падает на
@@ -120,7 +120,7 @@ open build/Islet.app
 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
 
 Подпись: скрипт ищет `Developer ID Application` в связке ключей и подписывает с
-`--options runtime` и `Islet.entitlements`; если сертификата нет — ad-hoc.
+`--options runtime` и `VaultoIsland.entitlements`; если сертификата нет — ad-hoc.
 
 Выход — иконка капсулы в меню-баре → «Выход».
 
@@ -144,7 +144,7 @@ open build/Islet.app
   (BSD-3, https://github.com/ungive/mediaremote-adapter): `/usr/bin/perl` имеет право
   на MediaRemote и подгружает приватный фреймворк. Собранный исходник лежит в
   `vendor/mra` — пересобирать через CMake, если надо обновить.
-- **Адаптер не умирает вместе с приложением.** Если Islet убить, `perl` остаётся
+- **Адаптер не умирает вместе с приложением.** Если Vaulto Island убить, `perl` остаётся
   сиротой с ppid=1. Решение: обработчик SIGTERM → `NSApp.terminate`, плюс на старте
   `reapStaleAdapters()` прибивает своих сирот из чужого прошлого.
 
@@ -158,18 +158,18 @@ Control Center показывает последнюю известную сес
 ## Тестовые хуки
 
 ```sh
-ISLET_SEED_TEST=1  ./build/Islet.app/Contents/MacOS/Islet   # событие «Тест Islet» через 10 мин
-ISLET_CLEAN_TEST=1 ./build/Islet.app/Contents/MacOS/Islet   # удалить тестовые события
-ISLET_TAB=system   ...                                       # открыть вкладку «Система»
-ISLET_TAB=media    ...                                       # открыть вкладку «Медиа»
-ISLET_SNAPSHOT=/tmp/shot.png ...                             # снять панель в PNG
+ISLAND_SEED_TEST=1  ./"build/Vaulto Island.app"/Contents/MacOS/VaultoIsland   # событие «Тест Vaulto Island» через 10 мин
+ISLAND_CLEAN_TEST=1 ./"build/Vaulto Island.app"/Contents/MacOS/VaultoIsland   # удалить тестовые события
+ISLAND_TAB=system   ...                                       # открыть вкладку «Система»
+ISLAND_TAB=media    ...                                       # открыть вкладку «Медиа»
+ISLAND_SNAPSHOT=/tmp/shot.png ...                             # снять панель в PNG
 ```
 
 Снимок делает само приложение (`bitmapImageRepForCachingDisplay` + `cacheDisplay`), поэтому
 Screen Recording для проверки вида не нужен. Дальше снимок вырезается по альфа-каналу и
 распознаётся Vision OCR — так проверяется реальная вёрстка, а не «собралось без ошибок».
 
-Логи идут в stderr; при запуске через `open` — `open --stderr /tmp/islet.log build/Islet.app`.
+Логи идут в stderr; при запуске через `open` — `open --stderr /tmp/vaulto-island.log "build/Vaulto Island.app"`.
 
 ## Замеры
 

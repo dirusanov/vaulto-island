@@ -15,7 +15,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let lastTabKey = "islet.settings.lastTab"
 
     enum Pane: Int, CaseIterable {
-        case general, island, calendar, media, about
+        case general, island, calendar, media, dictation, about
 
         @MainActor var title: String {
             switch self {
@@ -23,6 +23,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             case .island: return L("Остров", "Island")
             case .calendar: return L("Календарь", "Calendar")
             case .media: return L("Музыка", "Media")
+            case .dictation: return L("Диктовка", "Dictation")
             case .about: return L("О программе", "About")
             }
         }
@@ -33,6 +34,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             case .island: return "capsule.portrait.tophalf.filled"
             case .calendar: return "calendar"
             case .media: return "music.note"
+            case .dictation: return "waveform"
             case .about: return "info.circle"
             }
         }
@@ -43,6 +45,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             case .island: return AnyView(IslandPane())
             case .calendar: return AnyView(CalendarPane())
             case .media: return AnyView(MediaPane())
+            case .dictation: return AnyView(DictationPane())
             case .about: return AnyView(AboutPane())
             }
         }
@@ -303,6 +306,44 @@ private struct MediaPane: View {
         }
         .formStyle(.grouped)
         .scrollDisabled(true)
+    }
+}
+
+private struct DictationPane: View {
+    @EnvironmentObject private var settings: AppSettings
+    @State private var installed = VaultoNote.isInstalled
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent {
+                    if installed {
+                        Label(L("Установлен", "Installed"), systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                    } else {
+                        Button(L("Скачать бесплатно", "Get it free")) { VaultoNote.openOrDownload() }
+                            .buttonStyle(.borderedProminent)
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Vaulto Note")
+                        Text(L("Бесплатная офлайн-диктовка на Whisper: зажмите клавишу, говорите — текст появится в любом приложении.",
+                               "Free offline Whisper dictation: hold a key, speak, and the text appears in any app."))
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Toggle(L("Показывать запись у выреза", "Show dictation next to the notch"), isOn: $settings.dictationWings)
+                    .disabled(!installed)
+            } footer: {
+                Text(L("Пока вы диктуете, слева — красная точка и громкость, справа — таймер; потом расшифровка и галочка. Vaulto Note передаёт только состояние записи, но не текст и не звук.",
+                       "While you dictate: a red dot and your voice level on the left, a timer on the right; then transcription and a checkmark. Vaulto Note shares only the recording state — never your text or audio."))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .scrollDisabled(true)
+        .onAppear { installed = VaultoNote.isInstalled }
     }
 }
 

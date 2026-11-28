@@ -27,6 +27,11 @@ final class IslandController {
     func start() {
         SystemStats.shared.start()
         let env = ProcessInfo.processInfo.environment
+        if let demo = env["ISLAND_DEMO_DICTATION"] {
+            DictationService.shared.loadDemo(demo)
+        } else {
+            DictationService.shared.start()
+        }
         if env["ISLAND_DEMO"] != nil {
             CalendarService.shared.loadDemo()
         } else {

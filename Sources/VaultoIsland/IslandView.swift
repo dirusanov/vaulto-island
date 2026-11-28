@@ -198,6 +198,7 @@ struct IslandExpandedView: View {
     @ObservedObject private var settings = AppSettings.shared
     @Environment(\.notchHeight) private var notchHeight
     @ObservedObject private var nav = IslandNav.shared
+    @ObservedObject private var dictation = DictationService.shared
 
     private var showsPlayer: Bool { settings.mediaPlayer && media.nowPlaying != nil }
 
@@ -219,6 +220,11 @@ struct IslandExpandedView: View {
             }
             .frame(height: notchHeight)
 
+            if let activity = dictation.activity {
+                DictationBanner(activity: activity)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+
             if let pending = reminders.pending {
                 ReminderBanner(reminder: pending)
                     .transition(.opacity.combined(with: .move(edge: .top)))
@@ -237,7 +243,10 @@ struct IslandExpandedView: View {
                     case .mirror: MirrorTabView(height: showsPlayer ? 151 : 205)
                     }
                 }
-                .frame(width: showsPlayer ? Island.calendarColumn : Island.singleWidth - 2 * Island.padding,
+                // Одна колонка тянется до ширины шапки (она бывает шире, когда видна батарея),
+                // чтобы баннеры сверху и карточки снизу были одной ширины.
+                .frame(minWidth: showsPlayer ? Island.calendarColumn : Island.singleWidth - 2 * Island.padding,
+                       maxWidth: showsPlayer ? Island.calendarColumn : .infinity,
                        alignment: .topLeading)
                 .frame(maxHeight: .infinity, alignment: .top)
                 .transition(.opacity)

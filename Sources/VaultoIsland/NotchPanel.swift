@@ -82,6 +82,8 @@ final class IslandState: ObservableObject {
     @Published var playing = false
     /// Встреча в крыльях (важнее музыки).
     @Published var meeting: MeetingActivity?
+    /// Диктовка из Vaulto Note — важнее всего: человек говорит прямо сейчас.
+    @Published var dictation: DictationActivity?
     /// Меняется при смене стадии встречи — остров коротко «подпрыгивает».
     @Published var bump = 0
 
@@ -99,7 +101,9 @@ final class IslandState: ObservableObject {
 
     var compactSize: CGSize {
         let wings: CGFloat
-        if meeting != nil {
+        if dictation != nil {
+            wings = DictationWing.width * 2
+        } else if meeting != nil {
             wings = MeetingWing.width * 2
         } else if playing {
             wings = (IslandWing.width + IslandWing.inset) * 2
@@ -159,14 +163,20 @@ struct IslandRootView: View {
                     )
             } else {
                 HStack(spacing: 0) {
-                    if let meeting = state.meeting {
+                    if let dictation = state.dictation {
+                        DictationLeadingWing(activity: dictation)
+                            .transition(.opacity.combined(with: .scale(scale: 0.6)))
+                    } else if let meeting = state.meeting {
                         MeetingLeadingWing(activity: meeting)
                             .transition(.opacity.combined(with: .scale(scale: 0.6)))
                     } else {
                         IslandLeadingView()
                     }
                     Color.clear.frame(width: state.notchSize.width, height: state.notchSize.height)
-                    if let meeting = state.meeting {
+                    if let dictation = state.dictation {
+                        DictationTrailingWing(activity: dictation)
+                            .transition(.opacity.combined(with: .scale(scale: 0.6)))
+                    } else if let meeting = state.meeting {
                         MeetingTrailingWing(activity: meeting)
                             .transition(.opacity.combined(with: .scale(scale: 0.6)))
                     } else {
@@ -265,6 +275,22 @@ final class IslandWindowController {
         CalendarService.shared.$events
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.refreshMeeting() }
+            .store(in: &cancellables)
+
+        DictationService.shared.$activity
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] activity in
+                guard let self else { return }
+                let started: Bool
+                if case .recording = activity, !(self.state.dictation.map { if case .recording = $0 { true } else { false } } ?? false) {
+                    started = true
+                } else {
+                    started = false
+                }
+                withAnimation(.spring(response: 0.45, dampingFraction: 0.8)) { self.state.dictation = activity }
+                if started, !self.state.expanded { self.state.bump += 1 }
+            }
             .store(in: &cancellables)
 
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)

@@ -30,6 +30,7 @@ snap live ISLAND_DEMO=live
 snap music ISLAND_DEMO=live ISLAND_DEMO_MUSIC=1
 snap system ISLAND_DEMO=1 ISLAND_TAB=system
 snap details ISLAND_DEMO=1 ISLAND_OPEN_EVENT=hero
+snap dictation ISLAND_DEMO=1 ISLAND_DEMO_DICTATION=recording
 ISLAND_LANG=ru snap russian ISLAND_DEMO=1
 
 C="swift scripts/compose.swift"
@@ -41,4 +42,5 @@ $C shot "$RAW/details.png" docs/screenshots/event-details.png
 $C shot "$RAW/russian.png" docs/screenshots/russian.png
 $C shot "$RAW/upcoming-compact.png" docs/screenshots/compact-countdown.png 1300
 $C shot "$RAW/live-compact.png" docs/screenshots/compact-live.png 1300
+$C shot "$RAW/dictation-compact.png" docs/screenshots/dictation.png 1300
 echo "docs/ updated"

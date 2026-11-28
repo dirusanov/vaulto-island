@@ -44,6 +44,8 @@ final class AppSettings: ObservableObject {
 
     @Published var mediaPlayer: Bool { didSet { save(mediaPlayer, "mediaPlayer") } }
     @Published var mediaWings: Bool { didSet { save(mediaWings, "mediaWings") } }
+    /// Запись из Vaulto Note в крыльях и баннером в раскрытом острове.
+    @Published var dictationWings: Bool { didSet { save(dictationWings, "dictationWings") } }
     @Published var systemTab: Bool { didSet { save(systemTab, "systemTab") } }
     @Published var mirrorTab: Bool { didSet { save(mirrorTab, "mirrorTab") } }
 
@@ -64,6 +66,7 @@ final class AppSettings: ObservableObject {
         reminderStyle = ReminderStyle(rawValue: get("reminderStyle", "bump")) ?? .bump
         mediaPlayer = get("mediaPlayer", true)
         mediaWings = get("mediaWings", true)
+        dictationWings = get("dictationWings", true)
         systemTab = get("systemTab", true)
         mirrorTab = get("mirrorTab", true)
     }

@@ -76,6 +76,7 @@
 | 🙈 **Dismiss early** | Meeting ended early or you're skipping it? Hit ×. Changed your mind — *Restore*. |
 | 🔔 **Gentle reminders** | 10 and 5 minutes before (configurable) the island bounces (or peeks for 2.5 s) with a soft trackpad tap. It never steals focus. |
 | 🪞 **Camera mirror** | Check your hair before the call — right from the notch. The camera runs only while the mirror is visible. |
+| 🎙 **Dictation** | With [Vaulto Note](https://github.com/dirusanov/vaulto-note-mac) (free offline Whisper dictation), the notch shows a red dot, your voice level and a timer while you speak, then a checkmark when the text lands. |
 | 🎵 **Now Playing** | Artwork and equalizer in the notch, full controls when expanded. |
 | 📊 **System** | CPU, memory, free disk; battery appears only when charging or low. |
 | 🗓 **Your calendars only** | Hide work or family calendars from the island in Settings. Declined, all-day and 4-hour “blocks” are never treated as meetings. |
@@ -130,6 +131,8 @@ Deeper design notes (in Russian): [docs/DEVELOPMENT-NOTES.ru.md](docs/DEVELOPMEN
 | Calendars | Show upcoming events and meeting links | Yes |
 | Camera | The mirror tab, only while it's open | No |
 
+Vaulto Island never records audio itself. The dictation indicator only listens for state notifications from Vaulto Note.
+
 No analytics, no crash reporting, no network requests made by Vaulto Island itself. Opening a meeting link simply hands it to your browser or the meeting app.
 
 ## Roadmap
@@ -143,6 +146,14 @@ No analytics, no crash reporting, no network requests made by Vaulto Island itse
 ## Part of the Vaulto family
 
 Vaulto Island is a sibling of **[Vaulto Note for Mac](https://github.com/dirusanov/vaulto-note-mac)** — free, offline Whisper dictation: hold a key, speak, and the text appears in any app. Same principles: native, private, open source.
+
+Install both and your dictation moves into the notch:
+
+<p align="center">
+  <img src="docs/screenshots/dictation.png" alt="A Vaulto Note recording shown in the notch: red dot, voice level and timer" width="720">
+</p>
+
+The apps share only the recording state (recording / transcribing / done and the microphone level) through macOS notifications — never your text or audio. Each app works fine without the other. Details: [docs/ECOSYSTEM.md](docs/ECOSYSTEM.md).
 
 ## Contributing
 

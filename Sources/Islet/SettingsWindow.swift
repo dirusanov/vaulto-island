@@ -102,8 +102,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         relabel()
 
         tabSelectionObserver = tabs.observe(\.selectedTabViewItemIndex, options: [.new]) { [weak self] tabs, _ in
-            let index = tabs.selectedTabViewItemIndex
             MainActor.assumeIsolated {
+                let index = tabs.selectedTabViewItemIndex
                 UserDefaults.standard.set(index, forKey: self?.lastTabKey ?? "")
                 self?.relabel()
             }

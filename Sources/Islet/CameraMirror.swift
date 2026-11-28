@@ -1,5 +1,5 @@
 import AppKit
-import AVFoundation
+@preconcurrency import AVFoundation
 import SwiftUI
 
 /// Зеркало: веб-камера в острове, чтобы проверить себя перед звонком.

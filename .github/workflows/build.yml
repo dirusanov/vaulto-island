@@ -1,0 +1,18 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build universal app (ad-hoc signed)
+        run: SIGN_IDENTITY="" ./build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vaulto-Islet-${{ github.sha }}
+          path: build/Vaulto Islet.app

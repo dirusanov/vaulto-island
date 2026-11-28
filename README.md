@@ -1,0 +1,155 @@
+<p align="center">
+  <img src="docs/banner.png" alt="Vaulto Islet — a free, open-source Dynamic Island for your MacBook notch" width="100%">
+</p>
+
+<h1 align="center">Vaulto Islet</h1>
+
+<p align="center">
+  <b>Your MacBook notch, finally useful.</b><br>
+  A native Dynamic Island for macOS: next meeting countdown, one-click join, music, system stats.<br>
+  Free and open source. No account, no tracking, no network calls of its own.
+</p>
+
+<p align="center">
+  <a href="https://github.com/dirusanov/vaulto-islet/releases/latest"><img src="https://img.shields.io/github/v/release/dirusanov/vaulto-islet?label=Download&style=for-the-badge&color=0066FF" alt="Download"></a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/macOS-14%2B-000?logo=apple" alt="macOS 14+">
+  <img src="https://img.shields.io/badge/Apple%20Silicon%20%2B%20Intel-universal-000" alt="Universal binary">
+  <img src="https://img.shields.io/badge/Swift-SwiftUI-F05138?logo=swift&logoColor=white" alt="Swift">
+  <img src="https://img.shields.io/badge/notarized-Developer%20ID-0066FF" alt="Notarized">
+  <img src="https://img.shields.io/github/license/dirusanov/vaulto-islet" alt="MIT license">
+  <img src="https://img.shields.io/github/stars/dirusanov/vaulto-islet?style=social" alt="Stars">
+</p>
+
+---
+
+## Why Vaulto Islet
+
+- **Never miss a call.** The notch counts down to your next meeting — `12:05`, then a green pulsing `0:42`, then a shrinking ring while it runs. Hover and hit **Join**.
+- **Works with the calendars you already have.** Google, iCloud, Exchange, Outlook — anything added in *System Settings → Internet Accounts*. No OAuth, no Google Cloud project, nothing to sign in to.
+- **Knows 50+ meeting services.** Google Meet, Zoom, Teams, Webex, Slack, Jitsi, Whereby, Around, FaceTime and many more — including regional ones like Yandex Telemost and VK Calls. Zoom and Teams open straight in their apps.
+- **Feels native.** One spring for the whole island, no jumping windows, no overshoot. Clicks next to the island pass through to the menu bar.
+- **Private.** Everything stays on your Mac. The app never talks to a server — not even for updates.
+
+## What it does
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/compact-countdown.png" alt="Countdown to the next meeting in the notch"></td>
+    <td width="50%"><img src="docs/screenshots/compact-live.png" alt="A shrinking ring and time left while a meeting runs"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>15 minutes before a meeting the notch grows wings with a live countdown</sub></td>
+    <td align="center"><sub>During the meeting: a shrinking ring and the time left (orange at 5 min, red in the last minute)</sub></td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/screenshots/calendar.png" alt="Expanded island: next meeting card with join buttons and the rest of the day" width="820"><br>
+  <sub>Hover the notch: what's next, how soon, and a join button per meeting link. The rest of today below it.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/music-and-meeting.png" alt="Music player next to the meeting card" width="820"><br>
+  <sub>Something playing? The player slides in next to your agenda — Music, Spotify, browsers, anything in Control Center.</sub>
+</p>
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/event-details.png" alt="Event details"></td>
+    <td width="50%"><img src="docs/screenshots/system.png" alt="CPU, memory and disk"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Tap any event for details, all its links and “Open in Calendar”</sub></td>
+    <td align="center"><sub>CPU, memory and free disk at a glance</sub></td>
+  </tr>
+</table>
+
+## Features
+
+| | |
+|---|---|
+| ⏱ **Meeting countdown** | Wings around the notch from 5–30 min before a meeting (you choose). Seconds in the last minute, a progress ring while it runs. Back-to-back meetings hand over automatically. |
+| 🎥 **One-click join** | A button per meeting link, labelled with the service. Outlook SafeLinks and Google redirect links are unwrapped. |
+| 🙈 **Dismiss early** | Meeting ended early or you're skipping it? Hit ×. Changed your mind — *Restore*. |
+| 🔔 **Gentle reminders** | 10 and 5 minutes before (configurable) the island bounces (or peeks for 2.5 s) with a soft trackpad tap. It never steals focus. |
+| 🪞 **Camera mirror** | Check your hair before the call — right from the notch. The camera runs only while the mirror is visible. |
+| 🎵 **Now Playing** | Artwork and equalizer in the notch, full controls when expanded. |
+| 📊 **System** | CPU, memory, free disk; battery appears only when charging or low. |
+| 🗓 **Your calendars only** | Hide work or family calendars from the island in Settings. Declined, all-day and 4-hour “blocks” are never treated as meetings. |
+| 🌍 **English & Russian** | Follows your system language, switchable on the fly. 12/24-hour time as in macOS. |
+| 💻 **Any Mac** | Fits the real notch size on MacBook Pro/Air; on Macs without a notch it becomes a small pill under the menu bar. |
+
+## Install
+
+1. Download **Vaulto-Islet-x.y.z.zip** from the [latest release](https://github.com/dirusanov/vaulto-islet/releases/latest).
+2. Unzip and drag **Vaulto Islet.app** to *Applications*. The app is signed with Developer ID and notarized by Apple.
+3. Launch it and allow **Calendar** access. Islet lives in the notch and in the menu bar (capsule icon) — there is no Dock icon.
+4. Optional: *Settings → General → Open at login*.
+
+> **Calendars missing?** Islet reads what macOS Calendar sees. Add your Google/Outlook account in *System Settings → Internet Accounts* and make sure Calendar.app shows the events.
+
+## Build from source
+
+Requires macOS 14+ and Xcode 16 (Swift 6 toolchain).
+
+```bash
+git clone https://github.com/dirusanov/vaulto-islet.git
+cd vaulto-islet
+./build.sh                       # → build/Vaulto Islet.app (universal, signed if you have a Developer ID)
+open "build/Vaulto Islet.app"
+```
+
+No Developer ID? The script falls back to ad-hoc signing, which is fine for running locally.
+
+### Demo mode
+
+Made-up events and music, no calendar access needed — great for UI work and screenshots:
+
+```bash
+ISLET_DEMO=1 ISLET_DEMO_MUSIC=1 .build/release/Islet     # a meeting in 6 minutes + music
+ISLET_DEMO=live .build/release/Islet                     # a meeting in progress
+scripts/make-docs.sh                                     # regenerate every image in docs/
+```
+
+## How it works
+
+- A fixed-size, borderless, non-activating `NSPanel` sits over the notch and **never resizes**. The island inside is pure SwiftUI: size, shape, shadow and content animate on a single spring, so there's no window-vs-content jitter.
+- While the cursor is outside the island the panel ignores mouse events, so the menu bar under it keeps working.
+- Calendars come from **EventKit** — whatever is synced to macOS. Meeting links are detected with patterns derived from [MeetingBar](https://github.com/leits/MeetingBar) (MIT).
+- Now Playing on macOS 15.4+ uses [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) (BSD-3-Clause), bundled in the app.
+
+Deeper design notes (in Russian): [docs/DEVELOPMENT-NOTES.ru.md](docs/DEVELOPMENT-NOTES.ru.md).
+
+## Privacy
+
+| Permission | Why | Required |
+|---|---|---|
+| Calendars | Show upcoming events and meeting links | Yes |
+| Camera | The mirror tab, only while it's open | No |
+
+No analytics, no crash reporting, no network requests made by Islet itself. Opening a meeting link simply hands it to your browser or the meeting app.
+
+## Roadmap
+
+- [ ] Homebrew cask
+- [ ] Auto-updates (Sparkle)
+- [ ] Music-only compact wings polish, lyrics
+- [ ] Drag-and-drop shelf for files
+- [ ] More languages — PRs welcome
+
+## Part of the Vaulto family
+
+Vaulto Islet is a sibling of **[Vaulto Note for Mac](https://github.com/dirusanov/vaulto-note-mac)** — free, offline Whisper dictation: hold a key, speak, and the text appears in any app. Same principles: native, private, open source.
+
+## Contributing
+
+Issues and pull requests are welcome. Please run `./build.sh` before sending a PR, and attach a screenshot (demo mode is perfect for that) for any UI change.
+
+## License
+
+[MIT](LICENSE) © Dmitrii Rus. Third-party components are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+*Not affiliated with Apple. “Dynamic Island” is used descriptively.*

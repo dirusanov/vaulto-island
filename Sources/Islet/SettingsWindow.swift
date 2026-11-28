@@ -1,0 +1,335 @@
+import AppKit
+import ServiceManagement
+import SwiftUI
+
+// Окно настроек в стиле macOS: вкладки в тулбаре, сгруппированные формы.
+// Приложение — accessory (без Dock), поэтому на время настроек становимся .regular,
+// иначе окно открывается за другими окнами и не попадает в Cmd-Tab.
+
+@MainActor
+final class SettingsWindowController: NSObject, NSWindowDelegate {
+    static let shared = SettingsWindowController()
+
+    private var window: NSWindow?
+    private var tabs: NSTabViewController?
+    private let lastTabKey = "islet.settings.lastTab"
+
+    enum Pane: Int, CaseIterable {
+        case general, island, calendar, media, about
+
+        @MainActor var title: String {
+            switch self {
+            case .general: return L("Основные", "General")
+            case .island: return L("Остров", "Island")
+            case .calendar: return L("Календарь", "Calendar")
+            case .media: return L("Музыка", "Media")
+            case .about: return L("О программе", "About")
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .general: return "gearshape"
+            case .island: return "capsule.portrait.tophalf.filled"
+            case .calendar: return "calendar"
+            case .media: return "music.note"
+            case .about: return "info.circle"
+            }
+        }
+
+        @MainActor var view: AnyView {
+            switch self {
+            case .general: return AnyView(GeneralPane())
+            case .island: return AnyView(IslandPane())
+            case .calendar: return AnyView(CalendarPane())
+            case .media: return AnyView(MediaPane())
+            case .about: return AnyView(AboutPane())
+            }
+        }
+    }
+
+    func show() {
+        if window == nil { build() }
+        guard let window else { return }
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
+        // Иногда первая активация не доводит окно наверх — повторяем чуть позже.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    /// Язык поменялся — переподписать вкладки и заголовок.
+    func relabel() {
+        guard let tabs else { return }
+        for (index, item) in tabs.tabViewItems.enumerated() {
+            if let pane = Pane(rawValue: index) { item.label = pane.title }
+        }
+        if let pane = Pane(rawValue: tabs.selectedTabViewItemIndex) { window?.title = pane.title }
+    }
+
+    private func build() {
+        let tabs = NSTabViewController()
+        tabs.tabStyle = .toolbar
+        tabs.transitionOptions = [.crossfade, .allowUserInteraction]
+
+        for pane in Pane.allCases {
+            let root = pane.view
+                .environmentObject(AppSettings.shared)
+                .frame(width: 500)
+                .fixedSize(horizontal: false, vertical: true)
+            let host = NSHostingController(rootView: SettingsRoot { root })
+            host.sizingOptions = [.preferredContentSize]
+            let item = NSTabViewItem(viewController: host)
+            item.label = pane.title
+            item.image = NSImage(systemSymbolName: pane.symbol, accessibilityDescription: pane.title)
+            tabs.addTabViewItem(item)
+        }
+        tabs.selectedTabViewItemIndex = min(UserDefaults.standard.integer(forKey: lastTabKey), Pane.allCases.count - 1)
+
+        let window = NSWindow(contentViewController: tabs)
+        window.styleMask = [.titled, .closable, .miniaturizable]
+        window.toolbarStyle = .preference
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.center()
+        window.setFrameAutosaveName("IsletSettings")
+        self.window = window
+        self.tabs = tabs
+        relabel()
+
+        tabSelectionObserver = tabs.observe(\.selectedTabViewItemIndex, options: [.new]) { [weak self] tabs, _ in
+            let index = tabs.selectedTabViewItemIndex
+            MainActor.assumeIsolated {
+                UserDefaults.standard.set(index, forKey: self?.lastTabKey ?? "")
+                self?.relabel()
+            }
+        }
+    }
+
+    private var tabSelectionObserver: NSKeyValueObservation?
+
+    func windowWillClose(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+    }
+}
+
+/// Корень каждой вкладки: перерисовывается при смене языка и держит локаль для дат.
+private struct SettingsRoot<Content: View>: View {
+    @ObservedObject private var settings = AppSettings.shared
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        content()
+            .environment(\.locale, settings.locale)
+            .id(settings.lang)
+    }
+}
+
+// MARK: - Panes
+
+private struct GeneralPane: View {
+    @EnvironmentObject private var settings: AppSettings
+    @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
+
+    var body: some View {
+        Form {
+            Section {
+                Picker(L("Язык", "Language"), selection: $settings.language) {
+                    Text(L("Как в системе", "System default")).tag(AppSettings.Language.system)
+                    Text("Русский").tag(AppSettings.Language.ru)
+                    Text("English").tag(AppSettings.Language.en)
+                }
+                .onChange(of: settings.language) { _, _ in
+                    SettingsWindowController.shared.relabel()
+                }
+            }
+            Section {
+                Toggle(L("Запускать при входе в систему", "Launch at login"), isOn: $launchAtLogin)
+                    .onChange(of: launchAtLogin) { _, enabled in
+                        do {
+                            if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+                        } catch {
+                            log("login item error: \(error.localizedDescription)")
+                            launchAtLogin = SMAppService.mainApp.status == .enabled
+                        }
+                    }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            HStack {
+                Spacer()
+                Button(L("Выйти из Vaulto Islet", "Quit Vaulto Islet")) { NSApp.terminate(nil) }
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 16)
+        }
+        .formStyle(.grouped)
+        .scrollDisabled(true)
+    }
+}
+
+private struct IslandPane: View {
+    @EnvironmentObject private var settings: AppSettings
+
+    var body: some View {
+        Form {
+            Section {
+                Picker(L("Открывать при наведении", "Open on hover"), selection: $settings.hoverDelay) {
+                    Text(L("Сразу", "Instantly")).tag(AppSettings.HoverDelay.instant)
+                    Text(L("Через 0,15 с", "After 0.15 s")).tag(AppSettings.HoverDelay.short)
+                    Text(L("Через 0,4 с", "After 0.4 s")).tag(AppSettings.HoverDelay.relaxed)
+                }
+                Toggle(L("Отклик трекпада при открытии", "Trackpad feedback on open"), isOn: $settings.haptics)
+            } footer: {
+                Text(L("0,4 с — если остров открывается случайно, когда тянешься к меню.",
+                       "0.4 s helps if the island opens by accident on the way to the menu bar."))
+                    .foregroundStyle(.secondary)
+            }
+            Section(L("Разделы", "Sections")) {
+                Toggle(L("Вкладка «Система» (CPU, память, диск)", "System tab (CPU, memory, disk)"), isOn: $settings.systemTab)
+                Toggle(L("Зеркало — проверить камеру перед звонком", "Mirror — check your camera before a call"), isOn: $settings.mirrorTab)
+            }
+        }
+        .formStyle(.grouped)
+        .scrollDisabled(true)
+    }
+}
+
+private struct CalendarPane: View {
+    @EnvironmentObject private var settings: AppSettings
+    @ObservedObject private var reminders = ReminderSettings.shared
+    @ObservedObject private var calendar = CalendarService.shared
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle(L("Отсчёт у выреза", "Countdown next to the notch"), isOn: $settings.meetingWings)
+                Picker(L("Показывать за", "Show it"), selection: $settings.meetingLead) {
+                    ForEach(AppSettings.meetingLeadOptions, id: \.self) { minutes in
+                        Text(L("\(minutes) мин до начала", "\(minutes) min before")).tag(minutes)
+                    }
+                }
+                .disabled(!settings.meetingWings)
+            } header: {
+                Text(L("Встречи", "Meetings"))
+            } footer: {
+                Text(L("Отсчёт у выреза виден всё это время: до начала — сколько ждать, во время встречи — сколько осталось. Напоминания ниже — это короткие сигналы в выбранные минуты. Закончилась раньше — крестик на карточке встречи.",
+                       "The countdown stays next to the notch the whole time: time until it starts, then time left. Reminders below are short nudges at the chosen minutes. Ended early? Hit × on the meeting card."))
+                    .foregroundStyle(.secondary)
+            }
+
+            Section(L("Напоминания", "Reminders")) {
+                Toggle(L("Напоминать перед встречей", "Remind me before meetings"), isOn: $reminders.enabled)
+                Picker(L("Как", "How"), selection: $settings.reminderStyle) {
+                    Text(L("Подпрыгнуть отсчётом у выреза", "Bounce the countdown")).tag(AppSettings.ReminderStyle.bump)
+                    Text(L("Показать остров на 2 секунды", "Show the island for 2 seconds")).tag(AppSettings.ReminderStyle.peek)
+                }
+                .disabled(!reminders.enabled)
+                HStack {
+                    Text(L("Когда", "When"))
+                    Spacer()
+                    ForEach(ReminderSettings.allLeads, id: \.self) { lead in
+                        Toggle(L("\(lead) мин", "\(lead) min"), isOn: Binding(
+                            get: { reminders.leads.contains(lead) },
+                            set: { on in
+                                if on { reminders.leads.insert(lead) } else { reminders.leads.remove(lead) }
+                            }
+                        ))
+                        .toggleStyle(.button)
+                    }
+                }
+                .disabled(!reminders.enabled)
+            }
+
+            Section {
+                if calendar.calendars.isEmpty {
+                    Text(calendar.statusLine.isEmpty ? L("Нет доступа к календарям", "No calendar access") : calendar.statusLine)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(groupedSources, id: \.self) { source in
+                        ForEach(calendar.calendars.filter { $0.source == source }) { item in
+                            Toggle(isOn: Binding(
+                                get: { !settings.hiddenCalendars.contains(item.id) },
+                                set: { visible in
+                                    if visible { settings.hiddenCalendars.remove(item.id) } else { settings.hiddenCalendars.insert(item.id) }
+                                }
+                            )) {
+                                HStack(spacing: 8) {
+                                    Circle()
+                                        .fill(item.color.map { Color(cgColor: $0) } ?? .gray)
+                                        .frame(width: 9, height: 9)
+                                    Text(item.title)
+                                    Text(source).foregroundStyle(.tertiary).font(.caption)
+                                }
+                            }
+                        }
+                    }
+                }
+            } header: {
+                Text(L("Показывать календари", "Show calendars"))
+            } footer: {
+                Text(L("Календари берутся из macOS: Системные настройки → Учётные записи интернета.",
+                       "Calendars come from macOS: System Settings → Internet Accounts."))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(height: 560)
+    }
+
+    private var groupedSources: [String] {
+        var seen = Set<String>()
+        return calendar.calendars.map(\.source).filter { seen.insert($0).inserted }
+    }
+}
+
+private struct MediaPane: View {
+    @EnvironmentObject private var settings: AppSettings
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle(L("Плеер в раскрытом острове", "Player in the expanded island"), isOn: $settings.mediaPlayer)
+                Toggle(L("Обложка и эквалайзер у выреза", "Artwork and equalizer next to the notch"), isOn: $settings.mediaWings)
+            } footer: {
+                Text(L("Работает с Музыкой, Spotify, браузерами и любым приложением, которое видно в Пункте управления.",
+                       "Works with Music, Spotify, browsers and anything shown in Control Center."))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .scrollDisabled(true)
+    }
+}
+
+private struct AboutPane: View {
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .frame(width: 84, height: 84)
+            Text("Vaulto Islet").font(.title2.weight(.semibold))
+            Text(L("Версия", "Version") + " " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"))
+                .foregroundStyle(.secondary)
+            Text(L("Динамический остров для MacBook: встречи, музыка, система.\nБесплатно и с открытым кодом. Часть экосистемы Vaulto.",
+                   "A Dynamic Island for your MacBook: meetings, music, system.\nFree and open source. Part of the Vaulto family."))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            HStack(spacing: 14) {
+                Link("GitHub", destination: URL(string: "https://github.com/dirusanov/vaulto-islet")!)
+                Link(L("Сообщить о проблеме", "Report an issue"),
+                     destination: URL(string: "https://github.com/dirusanov/vaulto-islet/issues")!)
+                Link("Vaulto Note", destination: URL(string: "https://github.com/dirusanov/vaulto-note-mac")!)
+            }
+            .font(.callout)
+            .padding(.top, 4)
+        }
+        .padding(28)
+        .frame(maxWidth: .infinity)
+    }
+}

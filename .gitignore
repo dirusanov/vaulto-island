@@ -1,0 +1,15 @@
+# Сборка и артефакты
+.build/
+build/
+*.app
+.swiftpm/
+
+# Системный мусор
+.DS_Store
+*.log
+
+# Локальные заметки и замеры
+/tmp-notes/
+
+# Сторонний клон media-control (собирается отдельно, см. README)
+vendor/mra/

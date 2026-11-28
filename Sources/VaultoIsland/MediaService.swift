@@ -26,6 +26,8 @@ final class MediaService: ObservableObject {
     static let shared = MediaService()
 
     @Published private(set) var nowPlaying: NowPlaying?
+    /// `ISLAND_MEDIA_TRACE=1` — журнал каждого сообщения от macOS (для разбора «пропал плеер»).
+    static let trace = ProcessInfo.processInfo.environment["ISLAND_MEDIA_TRACE"] != nil
     @Published private(set) var adapterRunning = false
 
     /// Крылья в свёрнутом виде показываем только пока реально играет.
@@ -193,6 +195,9 @@ final class MediaService: ObservableObject {
               let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
               let payload = json["payload"] as? [String: Any] else { return }
 
+        if Self.trace {
+            log("media trace: \(payload.isEmpty ? "EMPTY" : "playing=\(payload["playing"] ?? "nil") elapsed=\(payload["elapsedTime"] ?? "nil") title=\((payload["title"] as? String)?.prefix(30) ?? "nil") pid=\(payload["processIdentifier"] ?? "nil")")")
+        }
         guard !payload.isEmpty else {
             // Штатный сигнал «ничего не играет». macOS отдаёт его с задержкой,
             // поэтому ждём пару секунд, чтобы не мигало при смене трека.
@@ -270,17 +275,22 @@ final class MediaService: ObservableObject {
 
     // MARK: - Liveness: главное, чего не хватает boringNotch
 
-    /// Сколько ждать «залипшую паузу» прежде чем спрятать карточку.
-    /// Браузер держит сессию вкладки и после её закрытия — там минуты хватает,
-    /// а музыкальный плеер с честной паузой пусть висит долго.
-    private func pauseTimeout(for current: NowPlaying) -> TimeInterval {
+    /// Сколько ждать «залипшую паузу» прежде чем спрятать карточку; nil — не прятать.
+    /// Пока трек на паузе, macOS вообще ничего не присылает, поэтому тишина — это норма,
+    /// а не «плеер закрыли». Честная пауза не должна убирать плеер: у приложений карточка
+    /// живёт, пока приложение открыто. Браузер иногда держит сессию уже закрытой вкладки,
+    /// поэтому для него — щедрые 30 минут (раньше была минута, и плеер пропадал на паузе).
+    private func pauseTimeout(for current: NowPlaying) -> TimeInterval? {
         let browserMarks = [
             "com.apple.Safari", "com.google.Chrome", "com.brave.Browser", "com.microsoft.edgemac",
             "org.mozilla.firefox", "com.apple.WebKit", "com.operasoftware.Opera", "com.vivaldi.Vivaldi",
             "company.thebrowser.Browser"
         ]
         let ids = [current.bundleID, current.parentBundleID ?? ""]
-        return ids.contains { id in browserMarks.contains { id.hasPrefix($0) } } ? 60 : 600
+        if let override = ProcessInfo.processInfo.environment["ISLAND_PAUSE_TIMEOUT"].flatMap(Double.init) {
+            return override  // тестовый хук
+        }
+        return ids.contains { id in browserMarks.contains { id.hasPrefix($0) } } ? 30 * 60 : nil
     }
 
     private func checkLiveness() {
@@ -319,10 +329,11 @@ final class MediaService: ObservableObject {
             return
         }
 
-        if let sample = lastElapsedSample,
+        if let timeout = pauseTimeout(for: current),
+           let sample = lastElapsedSample,
            abs(sample.elapsed - current.elapsed) < 0.5,
-           Date().timeIntervalSince(sample.at) > pauseTimeout(for: current) {
-            clear(reason: "пауза без изменений \(Int(pauseTimeout(for: current))) с")
+           Date().timeIntervalSince(sample.at) > timeout {
+            clear(reason: "пауза без изменений \(Int(timeout)) с")
             return
         }
         if let sample = lastElapsedSample, abs(sample.elapsed - current.elapsed) >= 0.5 {

@@ -353,7 +353,9 @@ final class MediaService: ObservableObject {
 
 extension MediaService {
     func loadDemo() {
-        nowPlaying = NowPlaying(title: "Glass Harbor", artist: "Lumen Drive", album: "Night Ferries",
+        let long = ProcessInfo.processInfo.environment["ISLAND_DEMO_MUSIC"] == "long"
+        nowPlaying = NowPlaying(title: long ? "Glass Harbor (Extended Night Mix) — Live at the Northern Lights Festival, Reykjavík 2026" : "Glass Harbor",
+                                artist: "Lumen Drive", album: long ? "Night Ferries: The Complete Sessions, Remastered" : "Night Ferries",
                                 bundleID: "com.apple.Music", playing: true, elapsed: 74, duration: 213,
                                 artwork: Self.demoArtwork())
     }

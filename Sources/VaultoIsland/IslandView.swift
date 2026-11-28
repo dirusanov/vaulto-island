@@ -236,8 +236,12 @@ struct IslandExpandedView: View {
 
             HStack(alignment: .top, spacing: Island.columnGap) {
                 if playerOnly {
+                    // idealWidth обязателен: остров меряется по «идеальной» ширине (fixedSize),
+                    // и без него длинное название трека растягивало остров на весь экран.
                     PlayerColumn()
-                        .frame(minWidth: Island.singleWidth - 2 * Island.padding, maxWidth: .infinity)
+                        .frame(minWidth: Island.singleWidth - 2 * Island.padding,
+                               idealWidth: Island.singleWidth - 2 * Island.padding,
+                               maxWidth: .infinity)
                         .transition(.opacity)
                 } else if showsPlayer {
                     PlayerColumn()
@@ -255,6 +259,7 @@ struct IslandExpandedView: View {
                 // Одна колонка тянется до ширины шапки (она бывает шире, когда видна батарея),
                 // чтобы баннеры сверху и карточки снизу были одной ширины.
                 .frame(minWidth: showsPlayer ? Island.calendarColumn : Island.singleWidth - 2 * Island.padding,
+                       idealWidth: showsPlayer ? Island.calendarColumn : Island.singleWidth - 2 * Island.padding,
                        maxWidth: showsPlayer ? Island.calendarColumn : .infinity,
                        alignment: .topLeading)
                 .frame(maxHeight: .infinity, alignment: .top)

@@ -2,26 +2,38 @@ import AppKit
 import ServiceManagement
 
 enum Branding {
-    /// Menu bar glyph: the top of a MacBook screen with the island hanging from the notch
-    /// and the Vaulto dot inside it. A template image, so macOS tints it for light/dark bars.
+    /// Menu bar glyph: a screen with the island hanging from its notch and the Vaulto bolt
+    /// knocked out of the island — the app icon's glyph without the base. A template image,
+    /// so macOS tints it for light and dark menu bars.
     static func menuBarIcon() -> NSImage {
-        let image = NSImage(size: NSSize(width: 20, height: 16), flipped: true) { _ in
+        let image = NSImage(size: NSSize(width: 20, height: 16), flipped: false) { _ in
             NSColor.black.set()
-            // Screen: rounded outline, open at the bottom like a display edge.
-            let screen = NSBezierPath(roundedRect: NSRect(x: 1.5, y: 1.5, width: 17, height: 13), xRadius: 3.5, yRadius: 3.5)
+            let screen = NSBezierPath(roundedRect: NSRect(x: 1.25, y: 1.25, width: 17.5, height: 13.5), xRadius: 3, yRadius: 3)
             screen.lineWidth = 1.5
             screen.stroke()
-            // Island: a solid pill hanging from the top edge.
-            NSBezierPath(roundedRect: NSRect(x: 5, y: 1.5, width: 10, height: 5), xRadius: 2.5, yRadius: 2.5).fill()
-            // Vaulto dot: cut out of the pill, so it reads at 16 pt.
+            let island = NSRect(x: 4.5, y: 7.6, width: 11, height: 7.2)
+            NSBezierPath(roundedRect: island, xRadius: 3.2, yRadius: 3.2).fill()
             NSGraphicsContext.current?.compositingOperation = .clear
-            NSBezierPath(ovalIn: NSRect(x: 6.6, y: 2.8, width: 2.4, height: 2.4)).fill()
+            bolt(in: NSRect(x: 8.3, y: 8.6, width: 3.6, height: 5.2)).fill()
             NSGraphicsContext.current?.compositingOperation = .sourceOver
             return true
         }
         image.isTemplate = true
         image.accessibilityDescription = "Vaulto Island"
         return image
+    }
+
+    /// The Vaulto bolt in a box (y up) — same shape as in the app icon.
+    static func bolt(in r: NSRect) -> NSBezierPath {
+        let pts: [(CGFloat, CGFloat)] = [(0.50, 1.00), (0.92, 0.90), (0.62, 0.56), (0.98, 0.56),
+                                         (0.20, 0.00), (0.45, 0.42), (0.06, 0.42)]
+        let path = NSBezierPath()
+        for (index, (x, y)) in pts.enumerated() {
+            let point = NSPoint(x: r.minX + x * r.width, y: r.minY + y * r.height)
+            index == 0 ? path.move(to: point) : path.line(to: point)
+        }
+        path.close()
+        return path
     }
 
     /// Open at login by default — once, on the first launch of a real app bundle.

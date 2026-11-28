@@ -1,40 +1,81 @@
-// Draws the Vaulto Island icon: a dark squircle with the island and a Vaulto-blue dot. Запуск: swift Resources/make-icon.swift <out.iconset>
+// Draws the Vaulto Island app icon in the Vaulto family style (same tile as Vaulto Note:
+// white rounded square on Apple's icon grid, bold black line glyph). The glyph is a MacBook
+// whose notch has grown into the island, with the Vaulto bolt inside it.
+//
+//   swift Resources/make-icon.swift <out.iconset>   (then: iconutil -c icns <out.iconset>)
 import AppKit
+
 let out = CommandLine.arguments[1]
 try? FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)
+
+/// Vaulto bolt (from the Vaulto logo), in a unit box, y up.
+func boltPath(in r: NSRect) -> NSBezierPath {
+    let pts: [(CGFloat, CGFloat)] = [(0.50, 1.00), (0.92, 0.90), (0.62, 0.56), (0.98, 0.56),
+                                     (0.20, 0.00), (0.45, 0.42), (0.06, 0.42)]
+    let p = NSBezierPath()
+    for (i, (x, y)) in pts.enumerated() {
+        let pt = NSPoint(x: r.minX + x * r.width, y: r.minY + y * r.height)
+        i == 0 ? p.move(to: pt) : p.line(to: pt)
+    }
+    p.close()
+    p.lineJoinStyle = .round
+    return p
+}
+
 func draw(_ px: Int) -> Data {
     let s = CGFloat(px)
     let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px, bitsPerSample: 8,
                                samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
                                bytesPerRow: 0, bitsPerPixel: 0)!
+    rep.size = NSSize(width: px, height: px)
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-    let inset = s * 0.1
-    let body = NSRect(x: inset, y: inset, width: s - 2 * inset, height: s - 2 * inset)
-    let shape = NSBezierPath(roundedRect: body, xRadius: body.width * 0.225, yRadius: body.width * 0.225)
-    NSGradient(colors: [NSColor(white: 0.16, alpha: 1), NSColor(white: 0.04, alpha: 1)])!.draw(in: shape, angle: -90)
-    // остров
-    let w = body.width * 0.56, h = body.width * 0.17
-    let island = NSRect(x: body.midX - w / 2, y: body.maxY - body.height * 0.3 - h, width: w, height: h)
-    NSColor.black.setFill()
-    NSBezierPath(roundedRect: island.insetBy(dx: -s * 0.012, dy: -s * 0.012), xRadius: h, yRadius: h).fill()
-    NSColor(white: 1, alpha: 0.10).setStroke()
-    let outline = NSBezierPath(roundedRect: island, xRadius: h / 2, yRadius: h / 2)
-    outline.lineWidth = max(1, s * 0.006); outline.stroke()
-    // крылья: точка и биты
-    NSColor(calibratedRed: 0.0, green: 0.45, blue: 1.0, alpha: 1).setFill()
-    let dot = h * 0.42
-    NSBezierPath(ovalIn: NSRect(x: island.minX + h * 0.38, y: island.midY - dot / 2, width: dot, height: dot)).fill()
+    NSGraphicsContext.current?.shouldAntialias = true
+
+    // Tile: identical geometry to Vaulto Note (824/1024 rounded square, soft shadow, sheen).
+    let inset = s * 100 / 1024
+    let tile = NSRect(x: inset, y: inset, width: s - 2 * inset, height: s - 2 * inset)
+    let tilePath = NSBezierPath(roundedRect: tile, xRadius: tile.width * 0.2237, yRadius: tile.width * 0.2237)
+    let shadow = NSShadow()
+    shadow.shadowColor = NSColor.black.withAlphaComponent(0.28)
+    shadow.shadowBlurRadius = s * 24 / 1024
+    shadow.shadowOffset = NSSize(width: 0, height: -s * 10 / 1024)
+    NSGraphicsContext.saveGraphicsState()
+    shadow.set()
     NSColor.white.setFill()
-    let barW = h * 0.12
-    for (i, k) in [0.45, 0.8, 0.6].enumerated() {
-        let bh = h * 0.6 * k
-        NSBezierPath(roundedRect: NSRect(x: island.maxX - h * 0.9 + CGFloat(i) * barW * 2, y: island.midY - bh / 2, width: barW, height: bh),
-                     xRadius: barW / 2, yRadius: barW / 2).fill()
-    }
+    tilePath.fill()
+    NSGraphicsContext.restoreGraphicsState()
+    NSGradient(starting: NSColor(white: 1, alpha: 1), ending: NSColor(white: 0.93, alpha: 1))?.draw(in: tilePath, angle: -90)
+    NSColor.black.withAlphaComponent(0.08).setStroke()
+    tilePath.lineWidth = max(1, s * 2 / 1024)
+    tilePath.stroke()
+
+    // Glyph: same stroke weight and footprint as the Vaulto bulb (~4% stroke, ~half the tile).
+    let u = tile.width
+    let line = u * 0.042
+    NSColor.black.set()
+
+    // Screen.
+    let screen = NSRect(x: tile.midX - u * 0.25, y: tile.minY + u * 0.36, width: u * 0.50, height: u * 0.34)
+    let screenPath = NSBezierPath(roundedRect: screen, xRadius: u * 0.045, yRadius: u * 0.045)
+    screenPath.lineWidth = line
+    screenPath.stroke()
+
+    // Base of the MacBook.
+    let base = NSRect(x: tile.midX - u * 0.31, y: screen.minY - line / 2 - u * 0.07, width: u * 0.62, height: u * 0.045)
+    NSBezierPath(roundedRect: base, xRadius: base.height / 2, yRadius: base.height / 2).fill()
+
+    // Island hanging from the top edge, with the bolt knocked out of it.
+    let island = NSRect(x: tile.midX - u * 0.14, y: screen.maxY - u * 0.125, width: u * 0.28, height: u * 0.125)
+    NSBezierPath(roundedRect: island, xRadius: island.height / 2, yRadius: island.height / 2).fill()
+    let boltBox = NSRect(x: island.midX - u * 0.035, y: island.minY + u * 0.02, width: u * 0.07, height: island.height - u * 0.04)
+    NSColor.white.setFill()
+    boltPath(in: boltBox).fill()
+
     NSGraphicsContext.restoreGraphicsState()
     return rep.representation(using: .png, properties: [:])!
 }
+
 for base in [16, 32, 128, 256, 512] {
     try! draw(base).write(to: URL(fileURLWithPath: "\(out)/icon_\(base)x\(base).png"))
     try! draw(base * 2).write(to: URL(fileURLWithPath: "\(out)/icon_\(base)x\(base)@2x.png"))

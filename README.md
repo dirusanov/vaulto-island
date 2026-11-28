@@ -2,6 +2,8 @@
   <img src="docs/banner.png" alt="Vaulto Island — a free, open-source Dynamic Island for your MacBook notch" width="100%">
 </p>
 
+<p align="center"><img src="docs/icon.png" alt="Vaulto Island icon" width="128"></p>
+
 <h1 align="center">Vaulto Island</h1>
 
 <p align="center">
@@ -87,7 +89,7 @@
 
 1. Download **Vaulto-Island-x.y.z.zip** from the [latest release](https://github.com/dirusanov/vaulto-island/releases/latest).
 2. Unzip and drag **Vaulto Island.app** to *Applications*. The app is signed with Developer ID and notarized by Apple.
-3. Launch it and allow **Calendar** access. Vaulto Island lives in the notch and in the menu bar (a little screen-with-island icon) — there is no Dock icon.
+3. Launch it and allow **Calendar** access. Vaulto Island lives in the notch and in the menu bar (a screen with the island and the Vaulto bolt) — there is no Dock icon.
 4. It starts automatically when you log in. Don't want that? *Settings → General → Launch at login*.
 
 > **Calendars missing?** Vaulto Island reads what macOS Calendar sees. Add your Google/Outlook account in *System Settings → Internet Accounts* and make sure Calendar.app shows the events.

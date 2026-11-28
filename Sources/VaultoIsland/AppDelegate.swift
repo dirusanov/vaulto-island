@@ -44,6 +44,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let snapshotPath = env["ISLAND_SNAPSHOT"], !snapshotPath.isEmpty {
                 island.expandAndSnapshot(path: snapshotPath)
             }
+            // ISLAND_TEST_REVEAL=1 — «открыть источник» для текущего трека, как по клику на плеер.
+            if env["ISLAND_TEST_REVEAL"] != nil, let now = MediaService.shared.nowPlaying {
+                MediaSource.reveal(now)
+            }
             if let raw = env["ISLAND_TEST_SEND"], let command = Int(raw) {
                 log("media: тестовая команда \(command)")
                 MediaService.shared.send(command)

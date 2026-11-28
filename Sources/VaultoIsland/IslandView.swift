@@ -1025,6 +1025,7 @@ struct EventDetailView: View {
 
 struct PlayerColumn: View {
     @ObservedObject private var media = MediaService.shared
+    @State private var hoverSource = false
 
     var body: some View {
         if let now = media.nowPlaying {
@@ -1044,6 +1045,11 @@ struct PlayerColumn: View {
                     .padding(.trailing, 16)
                     Spacer(minLength: 0)
                 }
+                // Клик по обложке и названию — открыть, где это играет (приложение или вкладку).
+                .contentShape(Rectangle())
+                .onTapGesture { MediaSource.reveal(now) }
+                .onHover { value in withAnimation(.easeOut(duration: 0.15)) { hoverSource = value } }
+                .help(MediaSource.appName(of: now).map { L("Открыть в \($0)", "Open in \($0)") } ?? "")
 
                 Spacer(minLength: 0)
 
@@ -1120,6 +1126,19 @@ struct PlayerColumn: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay {
+                // Наведение подсказывает, что обложка кликабельна: «открыть источник».
+                if hoverSource {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(.black.opacity(0.45))
+                        .overlay(
+                            Image(systemName: "arrow.up.forward.app.fill")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(.white)
+                        )
+                        .transition(.opacity)
+                }
+            }
             .shadow(color: .black.opacity(0.4), radius: 6, y: 3)
     }
 

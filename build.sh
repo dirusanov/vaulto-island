@@ -44,6 +44,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSHumanReadableCopyright</key><string>MIT License · github.com/dirusanov/vaulto-island</string>
+  <key>NSAppleEventsUsageDescription</key><string>Vaulto Island switches to the browser tab that is playing when you click the player. It only looks at tab titles.</string>
   <key>NSCameraUsageDescription</key><string>Vaulto Island shows a mirror so you can check your camera before a call. Video never leaves your Mac.</string>
   <key>NSCalendarsUsageDescription</key><string>Vaulto Island shows your upcoming events from the calendars connected to macOS (Google, iCloud, Exchange).</string>
   <key>NSCalendarsFullAccessUsageDescription</key><string>Vaulto Island shows your upcoming events and meeting links from the calendars connected to macOS (Google, iCloud, Exchange).</string>

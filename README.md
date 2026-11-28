@@ -55,7 +55,7 @@
 
 <p align="center">
   <img src="docs/screenshots/music-and-meeting.png" alt="Music player next to the meeting card" width="820"><br>
-  <sub>Something playing? The player slides in next to your agenda — Music, Spotify, browsers, anything in Control Center.</sub>
+  <sub>Something playing? The player slides in next to your agenda — Music, Spotify, browsers, anything in Control Center. Click the cover to jump to the app or browser tab.</sub>
 </p>
 
 <table>
@@ -79,7 +79,7 @@
 | 🔔 **Gentle reminders** | 10 and 5 minutes before (configurable) the island bounces (or peeks for 2.5 s) with a soft trackpad tap. It never steals focus. |
 | 🪞 **Camera mirror** | Check your hair before the call — right from the notch. The camera runs only while the mirror is visible. |
 | 🎙 **Dictation** | With [Vaulto Note](https://github.com/dirusanov/vaulto-note-mac) (free offline Whisper dictation), the notch shows a red dot, your voice level and a timer while you speak, then a checkmark when the text lands. |
-| 🎵 **Now Playing** | Artwork and equalizer in the notch, full controls when expanded. |
+| 🎵 **Now Playing** | Artwork and equalizer in the notch, full controls when expanded. Click the cover to jump to what's playing — the app, or the exact browser tab (Chrome, Brave, Edge, Arc, Safari…). |
 | 📊 **System** | CPU, memory, free disk; battery appears only when charging or low. |
 | 🗓 **Your calendars only** | Hide work or family calendars from the island in Settings. Declined, all-day and 4-hour “blocks” are never treated as meetings. |
 | 🌍 **English & Russian** | Follows your system language, switchable on the fly. 12/24-hour time as in macOS. |
@@ -144,6 +144,7 @@ Deeper design notes (in Russian): [docs/DEVELOPMENT-NOTES.ru.md](docs/DEVELOPMEN
 |---|---|---|
 | Calendars | Show upcoming events and meeting links | Yes |
 | Camera | The mirror tab, only while it's open | No |
+| Automation (your browser) | Switch to the playing tab when you click the player; asked once, on first click | No |
 
 Vaulto Island never records audio itself. The dictation indicator only listens for state notifications from Vaulto Note.
 

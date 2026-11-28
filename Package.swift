@@ -11,5 +11,8 @@ let package = Package(
             dependencies: [],
             path: "Sources/Islet"
         )
-    ]
+    ],
+    // Swift 5 mode: strict-concurrency diagnostics stay warnings, so the app builds
+    // the same on every Xcode 16+ toolchain (CI runners lag behind local Xcode).
+    swiftLanguageModes: [.v5]
 )

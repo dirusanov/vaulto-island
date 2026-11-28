@@ -87,10 +87,22 @@
 
 ## Install
 
-1. Download **Vaulto-Island-x.y.z.zip** from the [latest release](https://github.com/dirusanov/vaulto-island/releases/latest).
-2. Unzip and drag **Vaulto Island.app** to *Applications*. The app is signed with Developer ID and notarized by Apple.
-3. Launch it and allow **Calendar** access. Vaulto Island lives in the notch and in the menu bar (a screen with the island and the Vaulto bolt) — there is no Dock icon.
-4. It starts automatically when you log in. Don't want that? *Settings → General → Launch at login*.
+**With [Homebrew](https://brew.sh)** — one line:
+
+```bash
+brew install --cask dirusanov/tap/vaulto-island
+```
+
+Update later with `brew upgrade --cask vaulto-island`.
+
+**Or download the app:**
+
+1. [Download Vaulto Island (zip)](https://github.com/dirusanov/vaulto-island/releases/latest/download/Vaulto-Island.zip) — it unzips itself in Safari.
+2. Drag **Vaulto Island.app** to *Applications* and open it. It's signed with Developer ID and notarized by Apple, so it opens like any App Store app.
+
+**First launch:** allow **Calendar** access when asked — that's the only permission it needs. The island lives in your notch and in the menu bar (a screen with the island and the Vaulto bolt); there's no Dock icon. It starts automatically when you log in — turn that off in *Settings → General* if you like.
+
+> 🎙 **Dictate a lot?** Add [Vaulto Note](https://github.com/dirusanov/vaulto-note-mac) (`brew install --cask dirusanov/tap/vaulto-note`) — free offline Whisper dictation that shows up right in the notch.
 
 > **Calendars missing?** Vaulto Island reads what macOS Calendar sees. Add your Google/Outlook account in *System Settings → Internet Accounts* and make sure Calendar.app shows the events.
 
@@ -139,7 +151,7 @@ No analytics, no crash reporting, no network requests made by Vaulto Island itse
 
 ## Roadmap
 
-- [ ] Homebrew cask
+- [x] Homebrew cask (`dirusanov/tap`)
 - [ ] Auto-updates (Sparkle)
 - [ ] Music-only compact wings polish, lyrics
 - [ ] Drag-and-drop shelf for files
@@ -159,7 +171,7 @@ The apps share only the recording state (recording / transcribing / done and the
 
 ## Contributing
 
-Issues and pull requests are welcome. Please run `./build.sh` before sending a PR, and attach a screenshot (demo mode is perfect for that) for any UI change.
+Issues and pull requests are welcome. Maintainers: see [docs/RELEASING.md](docs/RELEASING.md). Please run `./build.sh` before sending a PR, and attach a screenshot (demo mode is perfect for that) for any UI change.
 
 ## License
 

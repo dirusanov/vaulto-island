@@ -32,4 +32,6 @@ spctl --assess --type execute --verbose "$APP"
 rm -f "$ZIP"
 ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
 shasum -a 256 "$ZIP" | tee "$ZIP.sha256"
+# Version-less copy for the README's permanent link (releases/latest/download/Vaulto-Island.zip).
+cp "$ZIP" "$OUT/Vaulto-Island.zip"
 echo "OK: $ZIP"

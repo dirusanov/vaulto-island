@@ -273,13 +273,15 @@ struct ProgressScreen: View {
     }
 
     private func taskRow(_ task: TaskTotal, top: TimeInterval) -> some View {
-        let isFocus = task.kind == "focus"
-        let tint = isFocus ? TimerKind.focus.tint : TimerKind.stopwatch.tint
+        // «Помодоро» — фокусы без задачи; у задачи может быть и помидоры, и секундомер.
+        let isFocus = task.key == "focus"
+        let byPomodoro = task.pomodoros > 0
+        let tint = byPomodoro ? TimerKind.focus.tint : TimerKind.stopwatch.tint
         let title = isFocus ? L("Помодоро", "Pomodoro") : (task.title.isEmpty ? L("Без названия", "Untitled") : task.title)
-        let count = isFocus ? task.pomodoros : task.sessions
+        let count = byPomodoro ? task.pomodoros : task.sessions
         return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 8) {
-                Image(systemName: isFocus ? TimerKind.focus.symbol : TimerKind.stopwatch.symbol)
+                Image(systemName: byPomodoro ? TimerKind.focus.symbol : TimerKind.stopwatch.symbol)
                     .font(.system(size: 9, weight: .semibold))
                     .symbolRenderingMode(.monochrome)
                     .foregroundStyle(tint)
@@ -315,6 +317,10 @@ struct ProgressScreen: View {
             } else {
                 Button(L("Засечь «\(title)» снова", "Track “\(title)” again")) {
                     TimerService.shared.startStopwatch(title: task.title)
+                    TimerNav.shared.show(.main)
+                }
+                Button(L("Помодоро на «\(title)»", "Pomodoro on “\(title)”")) {
+                    TimerService.shared.startPomodoro(title: task.title)
                     TimerNav.shared.show(.main)
                 }
                 Button(L("Удалить «\(title)» из истории…", "Remove “\(title)” from history…"), role: .destructive) {

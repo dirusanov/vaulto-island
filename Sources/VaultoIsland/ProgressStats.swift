@@ -68,8 +68,11 @@ extension TimeLog {
             .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
     }
 
+    /// Задача — по названию, будь то помидоры или секундомер; без названия — «Помодоро» / «Без названия».
     nonisolated static func taskKey(kind: String, title: String) -> String {
-        kind == "focus" ? "focus" : "stopwatch|" + normalize(title)
+        let name = normalize(title)
+        if name.isEmpty { return kind == "focus" ? "focus" : "stopwatch|" }
+        return "task|" + name
     }
 
     // MARK: Дни
@@ -261,6 +264,11 @@ enum StatsSelfTest {
         check(TimeLog.streak(days: days, today: wed, skipWeekends: true, cal: cal).current == 3, "streak skips weekend")
         check(TimeLog.streak(days: days, today: wed, skipWeekends: false, cal: cal).current == 2, "streak breaks on weekend")
         check(TimeLog.streak(days: days, today: wed, skipWeekends: true, cal: cal).best == 3, "best streak")
+
+        check(TimeLog.taskKey(kind: "focus", title: "Английский") == TimeLog.taskKey(kind: "stopwatch", title: "английский"),
+              "titled focus and stopwatch share a task")
+        check(TimeLog.taskKey(kind: "focus", title: "") == "focus" && TimeLog.taskKey(kind: "stopwatch", title: " ") == "stopwatch|",
+              "untitled keys")
 
         log(failures.isEmpty ? "SELFTEST stats: PASS" : "SELFTEST stats: FAIL \(failures)")
         return failures.isEmpty

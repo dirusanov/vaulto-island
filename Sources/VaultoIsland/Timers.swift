@@ -280,16 +280,25 @@ final class TimerService: ObservableObject {
         log("timer: countdown \(minutes) min «\(title)»")
     }
 
+    /// Секундомер на задачу. Другой идущий секундомер останавливается и записывается:
+    /// переключиться на другую задачу — одно нажатие, время не идёт на две задачи сразу.
     func startStopwatch(title: String = "") {
+        for running in timers where running.kind == .stopwatch && running.isRunning {
+            stop(running.id)
+        }
         var timer = IslandTimer(kind: .stopwatch, title: title)
         timer.runningSince = Date()
         add(timer)
         log("timer: stopwatch «\(title)»")
     }
 
-    /// Новый фокус (идущий помодоро заменяется).
-    func startPomodoro() {
+    /// Задача текущего подхода помодоро: следующий фокус продолжает её.
+    private(set) var pomodoroTask = ""
+
+    /// Новый фокус (идущий помодоро заменяется). `title` — над чем работаем; nil — та же задача.
+    func startPomodoro(title: String? = nil) {
         if let current = pomodoro { stop(current.id) }
+        if let title { pomodoroTask = title.trimmingCharacters(in: .whitespacesAndNewlines) }
         if pomodoroDone >= AppSettings.shared.pomodoroRounds { pomodoroDone = 0 }
         let focus = makePhase(.focus, round: pomodoroDone + 1)
         dismissAlert()
@@ -311,11 +320,12 @@ final class TimerService: ObservableObject {
         case .longBreak: minutes = settings.pomodoroLongBreak
         default: minutes = 25
         }
+        let title = kind == .focus ? pomodoroTask : ""
         // Тест: ISLAND_TEST_POMODORO=<сек> — все фазы по столько секунд.
         if let raw = ProcessInfo.processInfo.environment["ISLAND_TEST_POMODORO"], let seconds = Double(raw) {
-            return IslandTimer(kind: kind, duration: seconds, round: round)
+            return IslandTimer(kind: kind, title: title, duration: seconds, round: round)
         }
-        return IslandTimer(kind: kind, duration: TimeInterval(minutes * 60), round: round)
+        return IslandTimer(kind: kind, title: title, duration: TimeInterval(minutes * 60), round: round)
     }
 
     private func add(_ timer: IslandTimer) {
@@ -353,6 +363,15 @@ final class TimerService: ObservableObject {
             timer.runningSince = now
         }
         timers[index] = timer
+    }
+
+    /// Назвать задачу у идущего таймера. Для фокуса — и для следующих фокусов подхода.
+    func rename(_ id: UUID, title: String) {
+        guard let index = timers.firstIndex(where: { $0.id == id }) else { return }
+        let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        timers[index].title = clean
+        if timers[index].kind == .focus { pomodoroTask = clean }
+        log("timer renamed: \(timers[index].kind.rawValue) «\(clean)»")
     }
 
     func extend(_ id: UUID, minutes: Int) {
@@ -402,6 +421,7 @@ final class TimerService: ObservableObject {
         let settings = AppSettings.shared
         var next: IslandTimer?
         var autoStart = skipped
+        if timer.kind == .focus { pomodoroTask = timer.title }
         if timer.kind == .focus {
             // Пропущенный фокус засчитывается, если прошла хотя бы половина.
             if !skipped || elapsed >= (timer.duration ?? 0) / 2 { pomodoroDone += 1 }
@@ -494,13 +514,14 @@ final class TimerService: ObservableObject {
     private func loadDemo() {
         demo = true
         let now = Date()
-        var focus = IslandTimer(kind: .focus, duration: 25 * 60, round: 3)
+        var focus = IslandTimer(kind: .focus, title: L("Английский", "Spanish"), duration: 25 * 60, round: 3)
+        pomodoroTask = focus.title
         focus.runningSince = now.addingTimeInterval(-(7 * 60 + 18))
         var review = IslandTimer(kind: .stopwatch, title: "Code review")
         review.accumulated = 42 * 60 + 9
         var tea = IslandTimer(kind: .countdown, title: L("Чай", "Tea"), duration: 4 * 60)
         tea.runningSince = now.addingTimeInterval(-75)
-        timers = [focus, review, tea]
+        timers = ProcessInfo.processInfo.environment["ISLAND_DEMO_TIMERS"] == "focus" ? [focus, review] : [focus, review, tea]
         pomodoroDone = 2
         TimeLog.shared.loadDemo()
         LocalMeetings.shared.loadDemo()
@@ -583,6 +604,17 @@ final class TimeLog: ObservableObject {
         } catch {
             log("time log save failed: \(error.localizedDescription)")
         }
+    }
+
+    /// Недавние задачи (помодоро и секундомер) — для запуска одним нажатием.
+    var recentTasks: [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for entry in entries.reversed() where !entry.title.isEmpty && (entry.kind == "focus" || entry.kind == "stopwatch") {
+            if seen.insert(Self.normalize(entry.title)).inserted { result.append(entry.title) }
+            if result.count == 6 { break }
+        }
+        return result
     }
 
     /// Недавние названия для повторного запуска одним нажатием.

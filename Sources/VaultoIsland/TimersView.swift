@@ -16,6 +16,8 @@ final class TimerNav: ObservableObject {
         case composer(ComposerKind)
         /// Экран «Прогресс» (имя оставлено ради ISLAND_TIMER_SCREEN=today).
         case today
+        /// Над чем работаем: задача для идущего таймера.
+        case task(UUID)
     }
 
     enum ComposerKind: String, CaseIterable {
@@ -56,9 +58,12 @@ final class TimerNav: ObservableObject {
         }
     }()
 
+    /// Открыт экран с полем ввода — остров закреплён и принимает клавиатуру.
     var composing: Bool {
-        if case .composer = screen { return true }
-        return false
+        switch screen {
+        case .composer, .task: return true
+        default: return false
+        }
     }
 
     func show(_ screen: Screen) {
@@ -94,10 +99,17 @@ struct TimersTabView: View {
             switch nav.screen {
             case .composer(let kind): TimerComposer(kind: kind)
             case .today: ProgressScreen()
+            case .task(let id): TaskPicker(timerID: id)
             case .main: TimersMainView()
             }
         }
         .transition(.opacity)
+        .onAppear {
+            // Тест: ISLAND_TIMER_SCREEN=task — выбор задачи для главного таймера.
+            if ProcessInfo.processInfo.environment["ISLAND_TIMER_SCREEN"] == "task", let id = TimerService.shared.primary?.id {
+                nav.screen = .task(id)
+            }
+        }
     }
 }
 
@@ -168,7 +180,8 @@ struct TimerRing: View {
 @MainActor
 func timerLabel(_ timer: IslandTimer) -> String {
     guard timer.kind == .focus, timer.round > 0 else { return timer.displayTitle }
-    return timer.displayTitle + " \(timer.round)/\(AppSettings.shared.pomodoroRounds)"
+    let round = "\(timer.round)/\(AppSettings.shared.pomodoroRounds)"
+    return timer.hasCustomTitle ? timer.displayTitle + " · " + round : timer.displayTitle + " " + round
 }
 
 struct TimerCard: View {
@@ -176,6 +189,10 @@ struct TimerCard: View {
     @ObservedObject private var service = TimerService.shared
     @ObservedObject private var settings = AppSettings.shared
     @Environment(\.timersNarrow) private var narrow
+    @State private var soundPicker = ProcessInfo.processInfo.environment["ISLAND_SOUND_PICKER"] != nil
+
+    /// У помодоро и секундомера есть задача; у кухонного таймера — просто название.
+    private var hasTask: Bool { timer.kind == .focus || timer.kind == .stopwatch }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -184,10 +201,30 @@ struct TimerCard: View {
                     TimerRing(timer: timer, date: context.date, size: narrow ? 36 : 42,
                               lineWidth: 3.5, symbolSize: narrow ? 12 : 14)
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(timerLabel(timer))
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(Island.secondary)
-                            .lineLimit(1)
+                        if hasTask {
+                            Button { TimerNav.shared.show(.task(timer.id)) } label: {
+                                HStack(spacing: 4) {
+                                    if timer.hasCustomTitle {
+                                        Text(timerLabel(timer))
+                                            .foregroundStyle(Island.secondary)
+                                    } else {
+                                        Image(systemName: "plus").font(.system(size: 9, weight: .bold))
+                                        Text(L("Над чем работаете?", "What are you working on?"))
+                                    }
+                                }
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(Island.tertiary)
+                                .lineLimit(1)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(PressableStyle())
+                            .help(L("Задача: попадёт в статистику по задачам", "Task: shows up in your task stats"))
+                        } else {
+                            Text(timerLabel(timer))
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(Island.secondary)
+                                .lineLimit(1)
+                        }
                         Text(timer.clock(at: context.date))
                             .font(.system(size: narrow ? 24 : 26, weight: .semibold, design: .rounded))
                             .monospacedDigit()
@@ -209,6 +246,10 @@ struct TimerCard: View {
                     }
                 }
                 footer
+                if soundPicker {
+                    SoundPicker(timer: timer)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -224,6 +265,7 @@ struct TimerCard: View {
                 Pill("+1 " + L("мин", "min")) { service.extend(timer.id, minutes: 1) }
                 Pill("+5 " + L("мин", "min")) { service.extend(timer.id, minutes: 5) }
                 Spacer(minLength: 0)
+                soundButton
             }
         case .focus, .shortBreak, .longBreak:
             ViewThatFits(in: .horizontal) {
@@ -231,8 +273,25 @@ struct TimerCard: View {
                 pomodoroFooter(extend: false)
             }
         case .stopwatch:
-            EmptyView()
+            HStack {
+                Spacer(minLength: 0)
+                soundButton
+            }
         }
+    }
+
+    /// Фоновый звук для этого таймера: тиканье, дождь, шум.
+    private var soundButton: some View {
+        let on = SoundPicker.isPlaying(for: timer, settings: settings)
+        return Button { withAnimation(navSpring) { soundPicker.toggle() } } label: {
+            Image(systemName: on ? "speaker.wave.2.fill" : "speaker.fill")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(on ? timer.kind.tint : Island.secondary)
+                .frame(width: 30, height: 24)
+                .background(Capsule().fill(soundPicker ? Island.fillStrong : Island.fill))
+        }
+        .buttonStyle(PressableStyle())
+        .help(L("Фоновый звук: тиканье, дождь, шум", "Background sound: ticking, rain, noise"))
     }
 
     private func pomodoroFooter(extend: Bool) -> some View {
@@ -248,6 +307,7 @@ struct TimerCard: View {
             }
             .help(timer.kind == .focus ? L("Закончить фокус и начать перерыв", "End focus and start the break")
                                        : L("Закончить перерыв и начать фокус", "End the break and start focusing"))
+            if timer.kind == .focus { soundButton }
         }
         .fixedSize(horizontal: true, vertical: false)
     }
@@ -386,6 +446,13 @@ private struct QuickStart: View {
                     }
                 }
             }
+            if !running, !TimeLog.shared.recentTasks.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    recentRow(3)
+                    recentRow(2)
+                    recentRow(1)
+                }
+            }
             HStack(spacing: 6) {
                 if running {
                     if service.pomodoro == nil {
@@ -415,9 +482,41 @@ private struct QuickStart: View {
         }
     }
 
+    /// Недавние задачи: нажатие — секундомер на задачу, правый клик — помодоро на неё.
+    private func recentRow(_ count: Int) -> some View {
+        HStack(spacing: 6) {
+            ForEach(TimeLog.shared.recentTasks.prefix(count), id: \.self) { title in
+                Button { service.startStopwatch(title: title) } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 7, weight: .bold))
+                            .foregroundStyle(TimerKind.stopwatch.tint)
+                        Text(title)
+                            .font(.system(size: 12, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(Island.secondary)
+                    .padding(.horizontal, 10)
+                    .frame(height: 26)
+                    .background(Capsule().fill(Island.fill))
+                    .overlay(Capsule().strokeBorder(Island.hairline, lineWidth: 1))
+                    .fixedSize()
+                }
+                .buttonStyle(PressableStyle())
+                .help(L("Засечь «\(title)» · правый клик — помодоро на эту задачу",
+                        "Track “\(title)” · right-click for a pomodoro on it"))
+                .contextMenu {
+                    Button(L("Засечь секундомером", "Track with the stopwatch")) { service.startStopwatch(title: title) }
+                    Button(L("Помодоро на эту задачу", "Pomodoro on this task")) { service.startPomodoro(title: title) }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
     /// Есть недавние задачи — спросить, над чем работаем; нет — сразу старт.
     private func startStopwatch() {
-        if TimeLog.shared.recentTitles.isEmpty {
+        if TimeLog.shared.recentTasks.isEmpty {
             service.startStopwatch()
         } else {
             TimerNav.shared.show(.composer(.stopwatch))
@@ -626,10 +725,10 @@ private struct TimerComposer: View {
 
             field(placeholder, text: $title, symbol: kind.symbol, focused: .title)
 
-            if kind != .meeting, !log.recentTitles.isEmpty {
+            if kind != .meeting, !recents.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 5) {
-                        ForEach(log.recentTitles, id: \.self) { recent in
+                        ForEach(recents, id: \.self) { recent in
                             Button { title = recent } label: {
                                 Text(recent)
                                     .font(.system(size: 11, weight: .medium))
@@ -695,6 +794,8 @@ private struct TimerComposer: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { focus = .title }
         }
     }
+
+    private var recents: [String] { kind == .stopwatch ? log.recentTasks : log.recentTitles }
 
     private var placeholder: String {
         switch kind {
@@ -837,6 +938,148 @@ private struct TimerComposer: View {
     private func close() {
         focus = nil
         TimerNav.shared.show(.main)
+    }
+}
+
+// MARK: - Задача для таймера
+
+/// «Над чем работаете?»: поле и недавние задачи. Для помодоро задача переходит в следующие фокусы.
+private struct TaskPicker: View {
+    let timerID: UUID
+    @ObservedObject private var log = TimeLog.shared
+    @ObservedObject private var service = TimerService.shared
+    @State private var title = ""
+    @FocusState private var focused: Bool
+
+    private var timer: IslandTimer? { service.timers.first { $0.id == timerID } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            BackHeader(title: L("Задача", "Task")) { close() }
+            HStack(spacing: 7) {
+                Image(systemName: timer.map { $0.kind.symbol } ?? "stopwatch")
+                    .font(.system(size: 10, weight: .semibold))
+                    .symbolRenderingMode(.monochrome)
+                    .foregroundStyle(timer?.kind.tint ?? TimerKind.stopwatch.tint)
+                TextField("", text: $title, prompt: Text(L("Над чем работаете?", "What are you working on?")).foregroundStyle(Island.tertiary))
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .focused($focused)
+                    .onSubmit { save(title) }
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Island.fill))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder((timer?.kind.tint ?? .white).opacity(focused ? 0.6 : 0.15), lineWidth: 1))
+
+            if !log.recentTasks.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        ForEach(log.recentTasks, id: \.self) { recent in
+                            Button { save(recent) } label: {
+                                Text(recent)
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(Island.secondary)
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 9)
+                                    .frame(height: 22)
+                                    .background(Capsule().fill(Island.fill))
+                            }
+                            .buttonStyle(PressableStyle())
+                        }
+                    }
+                }
+            }
+
+            HStack(spacing: 8) {
+                if timer?.hasCustomTitle == true {
+                    Button { save("") } label: {
+                        Text(L("Без задачи", "No task"))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Island.secondary)
+                    }
+                    .buttonStyle(PressableStyle())
+                }
+                Spacer(minLength: 4)
+                Button { save(title) } label: {
+                    Text(L("Готово", "Done"))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.black.opacity(0.85))
+                        .padding(.horizontal, 14)
+                        .frame(height: 28)
+                        .background(Capsule().fill(timer?.kind.tint ?? TimerKind.stopwatch.tint))
+                        .fixedSize()
+                }
+                .buttonStyle(PressableStyle())
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .onExitCommand { close() }
+        .onAppear {
+            title = timer?.title ?? ""
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { focused = true }
+        }
+    }
+
+    private func save(_ value: String) {
+        service.rename(timerID, title: value)
+        close()
+    }
+
+    private func close() {
+        focused = false
+        TimerNav.shared.show(.main)
+    }
+}
+
+// MARK: - Фоновый звук на карточке
+
+/// Ряд «Тихо · Тик-так · Дождь · Шум» прямо в карточке таймера.
+struct SoundPicker: View {
+    let timer: IslandTimer
+    @ObservedObject private var settings = AppSettings.shared
+
+    static let options: [FocusNoise] = [.off, .tick, .brown, .pink]
+
+    /// Звук включён и играет для таймеров такого вида.
+    @MainActor static func isPlaying(for timer: IslandTimer, settings: AppSettings) -> Bool {
+        settings.focusNoise != .off && (timer.kind == .focus || settings.noiseScope == .anyTimer)
+    }
+
+    var body: some View {
+        let current = Self.isPlaying(for: timer, settings: settings) ? settings.focusNoise : .off
+        HStack(spacing: 5) {
+            ForEach(Self.options) { option in
+                Button { pick(option) } label: {
+                    Text(label(option))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(current == option ? Color.black.opacity(0.85) : Island.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 24)
+                        .background(Capsule().fill(current == option ? timer.kind.tint : Island.fill))
+                }
+                .buttonStyle(PressableStyle())
+            }
+        }
+    }
+
+    private func label(_ option: FocusNoise) -> String {
+        switch option {
+        case .off: return L("Тихо", "Off")
+        case .tick: return L("Тик-так", "Tick")
+        case .brown: return L("Дождь", "Rain")
+        case .pink, .white: return L("Шум", "Noise")
+        case .tickBrown: return L("Тик+дождь", "Tick+rain")
+        }
+    }
+
+    private func pick(_ option: FocusNoise) {
+        // Выбрали звук на обычном таймере или секундомере — значит, он нужен не только в фокусе.
+        if option != .off, timer.kind != .focus { settings.noiseScope = .anyTimer }
+        settings.focusNoise = option
     }
 }
 

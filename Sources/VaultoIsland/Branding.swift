@@ -2,20 +2,36 @@ import AppKit
 import ServiceManagement
 
 enum Branding {
-    /// Menu bar glyph: a screen with the island hanging from its notch and the Vaulto bolt
-    /// knocked out of the island — the app icon's glyph without the base. A template image,
+    /// Menu bar glyph: the Vaulto brand bulb with the bolt (same mark as the app icon and Vaulto Note).
+    /// Vaulto Note's own menu bar icon is a waveform, so the two never look alike. Template image,
     /// so macOS tints it for light and dark menu bars.
     static func menuBarIcon() -> NSImage {
-        let image = NSImage(size: NSSize(width: 20, height: 16), flipped: false) { _ in
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
             NSColor.black.set()
-            let screen = NSBezierPath(roundedRect: NSRect(x: 1.25, y: 1.25, width: 17.5, height: 13.5), xRadius: 3, yRadius: 3)
-            screen.lineWidth = 1.5
-            screen.stroke()
-            let island = NSRect(x: 4.5, y: 7.6, width: 11, height: 7.2)
-            NSBezierPath(roundedRect: island, xRadius: 3.2, yRadius: 3.2).fill()
-            NSGraphicsContext.current?.compositingOperation = .clear
-            bolt(in: NSRect(x: 8.3, y: 8.6, width: 3.6, height: 5.2)).fill()
-            NSGraphicsContext.current?.compositingOperation = .sourceOver
+            let cx: CGFloat = 9, cy: CGFloat = 11.2, r: CGFloat = 5.3
+            let shoulder = 38 * CGFloat.pi / 180
+            let glass = NSBezierPath()
+            glass.appendArc(withCenter: NSPoint(x: cx, y: cy), radius: r, startAngle: 218, endAngle: -38, clockwise: true)
+            glass.curve(to: NSPoint(x: cx + 2.2, y: 4.9), controlPoint1: NSPoint(x: cx + 2.9, y: 7.6),
+                        controlPoint2: NSPoint(x: cx + 2.2, y: 6.2))
+            glass.line(to: NSPoint(x: cx - 2.2, y: 4.9))
+            glass.curve(to: NSPoint(x: cx - r * cos(shoulder), y: cy - r * sin(shoulder)),
+                        controlPoint1: NSPoint(x: cx - 2.2, y: 6.2), controlPoint2: NSPoint(x: cx - 2.9, y: 7.6))
+            glass.lineWidth = 1.4
+            glass.lineJoinStyle = .round
+            glass.stroke()
+            // Base.
+            NSBezierPath(roundedRect: NSRect(x: cx - 2.25, y: 1.6, width: 4.5, height: 3.4), xRadius: 1.8, yRadius: 1.8).fill()
+            // Bolt.
+            let points: [(CGFloat, CGFloat)] = [(9.9, 15.0), (11.3, 14.6), (10.2, 12.4), (11.7, 12.3), (8.2, 7.6), (9.3, 10.9), (7.7, 11.0)]
+            let bolt = NSBezierPath()
+            for (index, point) in points.enumerated() {
+                let p = NSPoint(x: point.0, y: point.1)
+                index == 0 ? bolt.move(to: p) : bolt.line(to: p)
+            }
+            bolt.close()
+            bolt.lineJoinStyle = .round
+            bolt.fill()
             return true
         }
         image.isTemplate = true

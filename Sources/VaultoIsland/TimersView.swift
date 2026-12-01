@@ -2,6 +2,9 @@ import SwiftUI
 
 // Вкладка «Таймеры» раскрытого острова, баннер «время вышло», полоска активного таймера
 // на других вкладках и крылья у выреза.
+//
+// Принцип: за секунду видно, что идёт и сколько осталось; одна строка — запустить
+// привычное; одна строка — как идёт день. Остальное — на шаг глубже.
 
 /// Экран вкладки — общий: контроллер окна держит остров открытым, пока открыта форма.
 @MainActor
@@ -11,17 +14,18 @@ final class TimerNav: ObservableObject {
     enum Screen: Equatable {
         case main
         case composer(ComposerKind)
+        /// Экран «Прогресс» (имя оставлено ради ISLAND_TIMER_SCREEN=today).
         case today
     }
 
     enum ComposerKind: String, CaseIterable {
         case countdown, stopwatch, meeting
 
-        @MainActor var name: String {
+        @MainActor var title: String {
             switch self {
-            case .countdown: return L("Таймер", "Timer")
-            case .stopwatch: return L("Учёт", "Track")
-            case .meeting: return L("Встреча", "Meeting")
+            case .countdown: return L("Новый таймер", "New timer")
+            case .stopwatch: return L("Секундомер", "Stopwatch")
+            case .meeting: return L("Встреча вне календаря", "Off-calendar meeting")
             }
         }
 
@@ -45,8 +49,9 @@ final class TimerNav: ObservableObject {
     @Published var screen: Screen = {
         switch ProcessInfo.processInfo.environment["ISLAND_TIMER_SCREEN"] {
         case "composer": return .composer(.countdown)
+        case "stopwatch": return .composer(.stopwatch)
         case "meeting": return .composer(.meeting)
-        case "today": return .today
+        case "today", "progress": return .today
         default: return .main
         }
     }()
@@ -61,7 +66,23 @@ final class TimerNav: ObservableObject {
     }
 }
 
-private let navSpring = Animation.spring(response: 0.35, dampingFraction: 0.86)
+let navSpring = Animation.spring(response: 0.35, dampingFraction: 0.86)
+
+/// Узкая колонка (рядом с плеером, 268 pt): компактные размеры без угадывания через ViewThatFits.
+private struct TimersNarrowKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    var timersNarrow: Bool {
+        get { self[TimersNarrowKey.self] }
+        set { self[TimersNarrowKey.self] = newValue }
+    }
+}
+
+/// «2 помидора», «5 pomodoros».
+@MainActor
+func pomodoroNoun(_ n: Int) -> String {
+    Lplural(n, ru: "помидор", "помидора", "помидоров", en: "pomodoro", "pomodoros")
+}
 
 // MARK: - Вкладка
 
@@ -72,7 +93,7 @@ struct TimersTabView: View {
         Group {
             switch nav.screen {
             case .composer(let kind): TimerComposer(kind: kind)
-            case .today: TodayLogView()
+            case .today: ProgressScreen()
             case .main: TimersMainView()
             }
         }
@@ -90,24 +111,28 @@ private struct TimersMainView: View {
             if let first = timers.first {
                 TimerCard(timer: first)
             }
-            if timers.count > 1 {
+            let rest = Array(timers.dropFirst())
+            if !rest.isEmpty {
                 VStack(spacing: 2) {
-                    ForEach(timers.dropFirst()) { timer in
+                    ForEach(rest.prefix(2)) { timer in
                         TimerRow(timer: timer)
                     }
-                }
-                .padding(.horizontal, -6)
-            }
-            let local = meetings.today
-            if !local.isEmpty {
-                VStack(spacing: 2) {
-                    ForEach(local.prefix(3)) { event in
-                        LocalMeetingRow(event: event)
+                    if rest.count > 2 {
+                        Text(L("ещё \(rest.count - 2)", "+\(rest.count - 2) more"))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Island.tertiary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.leading, 35)
                     }
                 }
                 .padding(.horizontal, -6)
             }
-            QuickStart(hasTimers: !timers.isEmpty)
+            // Будущие встречи вне календаря живут во вкладке «Календарь»; здесь — только идущая.
+            if let live = meetings.running {
+                LocalMeetingRow(event: live)
+                    .padding(.horizontal, -6)
+            }
+            QuickStart(running: !timers.isEmpty)
             TodaySummaryRow()
         }
     }
@@ -130,7 +155,6 @@ struct TimerRing: View {
                 .stroke(timer.kind.tint.opacity(timer.isRunning ? 1 : 0.45),
                         style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-                .animation(.linear(duration: 1), value: date)
             Image(systemName: timer.isRunning ? timer.kind.symbol : "pause.fill")
                 .font(.system(size: symbolSize, weight: .semibold))
                 .symbolRenderingMode(.monochrome)
@@ -140,54 +164,47 @@ struct TimerRing: View {
     }
 }
 
+/// Название с номером раунда фокуса: «Фокус 3/4».
+@MainActor
+func timerLabel(_ timer: IslandTimer) -> String {
+    guard timer.kind == .focus, timer.round > 0 else { return timer.displayTitle }
+    return timer.displayTitle + " \(timer.round)/\(AppSettings.shared.pomodoroRounds)"
+}
+
 struct TimerCard: View {
     let timer: IslandTimer
     @ObservedObject private var service = TimerService.shared
     @ObservedObject private var settings = AppSettings.shared
+    @Environment(\.timersNarrow) private var narrow
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             VStack(alignment: .leading, spacing: 9) {
-                HStack(spacing: 12) {
-                    TimerRing(timer: timer, date: context.date, size: 44, symbolSize: 14)
-                    VStack(alignment: .leading, spacing: 1) {
-                        HStack(spacing: 5) {
-                            Text(caption.uppercased())
-                                .font(.system(size: 10, weight: .bold))
-                                .kerning(0.5)
-                                .foregroundStyle(Island.tertiary)
-                                .lineLimit(1)
-                            if !timer.isRunning {
-                                Text(L("ПАУЗА", "PAUSED"))
-                                    .font(.system(size: 9, weight: .heavy))
-                                    .kerning(0.4)
-                                    .foregroundStyle(.black.opacity(0.8))
-                                    .padding(.horizontal, 5)
-                                    .frame(height: 14)
-                                    .background(Capsule().fill(timer.kind.tint))
-                            }
-                        }
+                HStack(spacing: 11) {
+                    TimerRing(timer: timer, date: context.date, size: narrow ? 36 : 42,
+                              lineWidth: 3.5, symbolSize: narrow ? 12 : 14)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(timerLabel(timer))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Island.secondary)
+                            .lineLimit(1)
                         Text(timer.clock(at: context.date))
-                            .font(.system(size: 26, weight: .semibold, design: .rounded))
+                            .font(.system(size: narrow ? 24 : 26, weight: .semibold, design: .rounded))
                             .monospacedDigit()
-                            .foregroundStyle(timer.isRunning ? Island.primary : Island.secondary)
+                            .foregroundStyle(timer.isRunning ? Island.primary : Island.tertiary)
                             .contentTransition(.numericText(countsDown: timer.duration != nil))
                             .animation(.snappy, value: timer.clock(at: context.date))
                             .lineLimit(1)
-                            .minimumScaleFactor(0.7)
-                        if timer.hasCustomTitle {
-                            Text(timer.displayTitle)
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(Island.secondary)
-                                .lineLimit(1)
-                        }
+                            .fixedSize()
                     }
                     Spacer(minLength: 4)
                     RoundIcon(timer.isRunning ? "pause.fill" : "play.fill", prominent: true, tint: timer.kind.tint,
+                              size: narrow ? 28 : 30,
                               help: timer.isRunning ? L("Пауза", "Pause") : L("Продолжить", "Resume")) {
                         service.toggle(timer.id)
                     }
-                    RoundIcon("stop.fill", help: L("Остановить и записать", "Stop and log")) {
+                    RoundIcon("stop.fill", size: narrow ? 28 : 30,
+                              help: L("Завершить и записать в статистику", "Finish and log it")) {
                         service.stop(timer.id)
                     }
                 }
@@ -196,17 +213,6 @@ struct TimerCard: View {
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Island.card(timer.kind.tint))
-        }
-    }
-
-    private var caption: String {
-        switch timer.kind {
-        case .focus:
-            return TimerKind.focus.name + " · \(timer.round)/\(settings.pomodoroRounds)"
-        case .countdown, .stopwatch:
-            return timer.kind.name
-        case .shortBreak, .longBreak:
-            return timer.kind.name
         }
     }
 
@@ -220,19 +226,30 @@ struct TimerCard: View {
                 Spacer(minLength: 0)
             }
         case .focus, .shortBreak, .longBreak:
-            HStack(spacing: 8) {
-                RoundDots(done: service.pomodoroDone, total: settings.pomodoroRounds,
-                          current: timer.kind == .focus ? timer.round : nil)
-                Spacer(minLength: 0)
-                if timer.kind == .focus {
-                    Pill("+5 " + L("мин", "min")) { service.extend(timer.id, minutes: 5) }
-                }
-                Pill(timer.kind == .focus ? L("К перерыву", "Take break") : L("К фокусу", "Back to focus"),
-                     symbol: "forward.end.fill") { service.skip(timer.id) }
+            ViewThatFits(in: .horizontal) {
+                pomodoroFooter(extend: true)
+                pomodoroFooter(extend: false)
             }
         case .stopwatch:
             EmptyView()
         }
+    }
+
+    private func pomodoroFooter(extend: Bool) -> some View {
+        HStack(spacing: 8) {
+            RoundDots(done: service.pomodoroDone, total: settings.pomodoroRounds,
+                      current: timer.kind == .focus ? timer.round : nil)
+            Spacer(minLength: 4)
+            if extend, timer.kind == .focus {
+                Pill("+5 " + L("мин", "min")) { service.extend(timer.id, minutes: 5) }
+            }
+            Pill(timer.kind == .focus ? L("Перерыв", "Break") : L("Фокус", "Focus"), symbol: "forward.end.fill") {
+                service.skip(timer.id)
+            }
+            .help(timer.kind == .focus ? L("Закончить фокус и начать перерыв", "End focus and start the break")
+                                       : L("Закончить перерыв и начать фокус", "End the break and start focusing"))
+        }
+        .fixedSize(horizontal: true, vertical: false)
     }
 }
 
@@ -259,16 +276,17 @@ struct RoundDots: View {
     }
 }
 
-/// Остальные таймеры — строками.
+/// Остальные таймеры — строками; кнопки появляются при наведении.
 struct TimerRow: View {
     let timer: IslandTimer
     @ObservedObject private var service = TimerService.shared
+    @State private var hover = false
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             HStack(spacing: 9) {
                 TimerRing(timer: timer, date: context.date, size: 18, lineWidth: 2, symbolSize: 8)
-                Text(timer.displayTitle)
+                Text(timerLabel(timer))
                     .font(.system(size: 13))
                     .foregroundStyle(Island.primary.opacity(timer.isRunning ? 0.9 : 0.55))
                     .lineLimit(1)
@@ -277,22 +295,33 @@ struct TimerRow: View {
                     .font(.system(size: 13, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(timer.isRunning ? Island.primary : Island.tertiary)
-                SmallIcon(timer.isRunning ? "pause.fill" : "play.fill") { service.toggle(timer.id) }
-                SmallIcon("xmark") { service.stop(timer.id) }
+                    .fixedSize()
+                if hover || !timer.isRunning {
+                    SmallIcon(timer.isRunning ? "pause.fill" : "play.fill",
+                              help: timer.isRunning ? L("Пауза", "Pause") : L("Продолжить", "Resume")) {
+                        service.toggle(timer.id)
+                    }
+                }
+                if hover {
+                    SmallIcon("stop.fill", help: L("Завершить", "Finish")) { service.stop(timer.id) }
+                }
             }
             .padding(.horizontal, 8)
             .frame(height: 28)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(hover ? Island.fill : .clear))
+            .contentShape(Rectangle())
+            .onHover { value in withAnimation(.easeOut(duration: 0.12)) { hover = value } }
         }
     }
 }
 
-/// Встреча вне календаря в списке таймеров: идёт — сколько осталось, впереди — когда.
+/// Идущая встреча вне календаря: название, сколько осталось, «Войти». Остальное — в контекстном меню.
 struct LocalMeetingRow: View {
     let event: AgendaEvent
+    @State private var hover = false
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 15)) { context in
-            let running = event.start <= context.date
             HStack(spacing: 9) {
                 Image(systemName: "person.2.fill")
                     .font(.system(size: 9, weight: .semibold))
@@ -304,70 +333,94 @@ struct LocalMeetingRow: View {
                     .foregroundStyle(Island.primary.opacity(0.9))
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                Text(running ? Fmt.left(event.end.timeIntervalSince(context.date)) : Fmt.time(event.start))
-                    .font(.system(size: 12, weight: .medium))
+                Text("−" + Fmt.duration(max(1, Int((event.end.timeIntervalSince(context.date) / 60).rounded(.up)))))
+                    .font(.system(size: 12, weight: .semibold))
                     .monospacedDigit()
-                    .foregroundStyle(running ? LocalMeetings.tint : Island.tertiary)
-                    .lineLimit(1)
-                if let url = event.meetingURL {
-                    JoinButton(url: url, primary: running, compact: true)
-                }
-                if running {
-                    SmallIcon("plus", help: L("Продлить на 15 мин", "Extend by 15 min")) {
-                        LocalMeetings.shared.extend(event, minutes: 15)
+                    .foregroundStyle(LocalMeetings.tint)
+                    .fixedSize()
+                if hover {
+                    SmallIcon("checkmark", help: L("Встреча закончилась", "The meeting is over")) {
+                        LocalMeetings.shared.finish(event)
                     }
                 }
-                SmallIcon(running ? "checkmark" : "xmark",
-                          help: running ? L("Закончилась", "It's over") : L("Удалить", "Delete")) {
-                    LocalMeetings.shared.finish(event)
+                if let url = event.meetingURL {
+                    JoinButton(url: url, primary: true, compact: true)
                 }
             }
             .padding(.horizontal, 8)
             .frame(height: 28)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(hover ? Island.fill : .clear))
+            .contentShape(Rectangle())
+            .onHover { value in withAnimation(.easeOut(duration: 0.12)) { hover = value } }
+            .contextMenu {
+                Button(L("Продлить на 15 мин", "Extend by 15 min")) { LocalMeetings.shared.extend(event, minutes: 15) }
+                Button(L("Закончилась", "It's over")) { LocalMeetings.shared.finish(event) }
+            }
+            .help(L("Встреча вне календаря · правый клик — продлить или закончить",
+                    "Off-calendar meeting · right-click to extend or end it"))
         }
     }
 }
 
 // MARK: - Быстрый старт
 
+/// Ничего не идёт — два крупных старта и минуты. Что-то идёт — одна тихая строка.
 private struct QuickStart: View {
-    let hasTimers: Bool
+    let running: Bool
     @ObservedObject private var service = TimerService.shared
     @ObservedObject private var settings = AppSettings.shared
+    @Environment(\.timersNarrow) private var narrow
 
     var body: some View {
         VStack(spacing: 6) {
-            HStack(spacing: 6) {
-                if service.pomodoro == nil {
-                    QuickChip(L("Помодоро", "Pomodoro"), symbol: TimerKind.focus.symbol, tint: TimerKind.focus.tint,
+            if !running {
+                HStack(spacing: 6) {
+                    QuickChip(narrow ? L("Помодоро", "Pomodoro") : L("Помодоро · \(settings.pomodoroFocus) мин", "Pomodoro · \(settings.pomodoroFocus) min"),
+                              symbol: TimerKind.focus.symbol, tint: TimerKind.focus.tint,
                               help: L("Фокус \(settings.pomodoroFocus) мин, потом перерыв", "Focus \(settings.pomodoroFocus) min, then a break")) {
                         service.startPomodoro()
                     }
-                }
-                QuickChip(L("Учёт", "Track"), symbol: TimerKind.stopwatch.symbol, tint: TimerKind.stopwatch.tint,
-                          help: L("Секундомер: сколько ушло на задачу", "Stopwatch: how long a task takes")) {
-                    TimerNav.shared.show(.composer(.stopwatch))
-                }
-                QuickChip(L("Встреча", "Meeting"), symbol: "person.2.fill", tint: LocalMeetings.tint,
-                          help: L("Встреча, которой нет в календаре", "A meeting that isn't in your calendar")) {
-                    TimerNav.shared.show(.composer(.meeting))
+                    QuickChip(L("Секундомер", "Stopwatch"), symbol: TimerKind.stopwatch.symbol, tint: TimerKind.stopwatch.tint,
+                              help: L("Сколько ушло на задачу — попадёт в статистику", "How long a task takes — counts in your stats")) {
+                        startStopwatch()
+                    }
                 }
             }
             HStack(spacing: 6) {
+                if running {
+                    if service.pomodoro == nil {
+                        IconChip(TimerKind.focus.symbol, tint: TimerKind.focus.tint,
+                                 help: L("Помодоро · \(settings.pomodoroFocus) мин", "Pomodoro · \(settings.pomodoroFocus) min")) {
+                            service.startPomodoro()
+                        }
+                    }
+                    IconChip(TimerKind.stopwatch.symbol, tint: TimerKind.stopwatch.tint, help: L("Секундомер", "Stopwatch")) {
+                        startStopwatch()
+                    }
+                } else if !narrow {
+                    Image(systemName: TimerKind.countdown.symbol)
+                        .font(.system(size: 11, weight: .semibold))
+                        .symbolRenderingMode(.monochrome)
+                        .foregroundStyle(TimerKind.countdown.tint)
+                        .frame(width: 18)
+                        .help(L("Таймер", "Timer"))
+                }
                 ForEach(TimerService.countdownPresets, id: \.self) { minutes in
                     MinuteChip(minutes: minutes) { service.startCountdown(minutes: minutes) }
                 }
-                Button { TimerNav.shared.show(.composer(.countdown)) } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(Island.primary)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 28)
-                        .background(Capsule().fill(Island.fillStrong))
+                IconChip("plus", tint: Island.primary, help: L("Свой таймер или встреча", "Custom timer or a meeting")) {
+                    TimerNav.shared.show(.composer(.countdown))
                 }
-                .buttonStyle(PressableStyle())
-                .help(L("Свой таймер", "Custom timer"))
             }
+        }
+    }
+
+    /// Есть недавние задачи — спросить, над чем работаем; нет — сразу старт.
+    private func startStopwatch() {
+        if TimeLog.shared.recentTitles.isEmpty {
+            service.startStopwatch()
+        } else {
+            TimerNav.shared.show(.composer(.stopwatch))
         }
     }
 }
@@ -389,22 +442,51 @@ private struct QuickChip: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 5) {
+            HStack(spacing: 6) {
                 Image(systemName: symbol)
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .symbolRenderingMode(.monochrome)
                     .foregroundStyle(tint)
                 Text(title)
                     .font(.system(size: 12, weight: .semibold))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .fixedSize()
             }
             .foregroundStyle(Island.primary)
             .padding(.horizontal, 8)
             .frame(maxWidth: .infinity)
-            .frame(height: 30)
+            .frame(height: 32)
             .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(tint.opacity(0.16)))
             .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(tint.opacity(0.22), lineWidth: 1))
+        }
+        .buttonStyle(PressableStyle())
+        .help(help)
+    }
+}
+
+/// Квадратная кнопка-иконка в строке быстрого старта.
+private struct IconChip: View {
+    let symbol: String
+    let tint: Color
+    var help = ""
+    let action: () -> Void
+
+    init(_ symbol: String, tint: Color, help: String = "", action: @escaping () -> Void) {
+        self.symbol = symbol
+        self.tint = tint
+        self.help = help
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .bold))
+                .symbolRenderingMode(.monochrome)
+                .foregroundStyle(tint)
+                .frame(maxWidth: .infinity)
+                .frame(height: 28)
+                .background(Capsule().fill(tint == Island.primary ? Island.fillStrong : tint.opacity(0.16)))
         }
         .buttonStyle(PressableStyle())
         .help(help)
@@ -422,6 +504,7 @@ private struct MinuteChip: View {
                 .monospacedDigit()
                 .foregroundStyle(Island.primary)
                 .lineLimit(1)
+                .fixedSize()
                 .frame(maxWidth: .infinity)
                 .frame(height: 28)
                 .background(Capsule().fill(Island.fill))
@@ -432,31 +515,34 @@ private struct MinuteChip: View {
     }
 }
 
-// MARK: - Сегодня
+// MARK: - Строка «Сегодня» — вход в статистику
 
 private struct TodaySummaryRow: View {
     @ObservedObject private var log = TimeLog.shared
     @ObservedObject private var service = TimerService.shared
+    @ObservedObject private var settings = AppSettings.shared
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
-            let summary = log.today(now: context.date)
+            let days = log.liveDays(now: context.date)
+            let todayKey = DayKey(context.date)
+            let today = days[todayKey] ?? DayStats(day: todayKey)
+            let streak = TimeLog.streak(days: days, today: todayKey, skipWeekends: settings.streakSkipsWeekends)
             Button { TimerNav.shared.show(.today) } label: {
                 HStack(spacing: 8) {
                     Text(L("Сегодня", "Today"))
                         .font(.system(size: 11, weight: .bold))
                         .foregroundStyle(Island.tertiary)
                         .fixedSize()
-                    if summary.isEmpty {
-                        Text(L("пока ничего не засечено", "nothing tracked yet"))
+                    if today.work < 60 && today.pomodoros == 0 && streak.current < 2 {
+                        Text(L("пока пусто", "nothing yet"))
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(Island.tertiary)
                     } else {
                         ViewThatFits(in: .horizontal) {
-                            stats(summary, full: true)
-                            stats(summary, full: false)
-                            stats(summary, full: false, focusTime: false)
-                            stats(summary, full: false, focusTime: false, tracked: false)
+                            stats(today, streak: streak, words: true)
+                            stats(today, streak: streak, words: false)
+                            stats(today, streak: nil, words: false)
                         }
                     }
                     Spacer(minLength: 0)
@@ -469,115 +555,51 @@ private struct TodaySummaryRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(PressableStyle())
+            .help(L("Прогресс: день, неделя, задачи", "Progress: day, week, tasks"))
         }
     }
 
-    private func stats(_ summary: DaySummary, full: Bool, focusTime: Bool = true, tracked: Bool = true) -> some View {
-        HStack(spacing: 8) {
-            if summary.pomodoros > 0 {
-                stat(TimerKind.focus.symbol, TimerKind.focus.tint, "×\(summary.pomodoros)")
+    private func stats(_ today: DayStats, streak: Streak?, words: Bool) -> some View {
+        let goal = settings.goalPomodoros
+        return HStack(spacing: 8) {
+            HStack(spacing: 4) {
+                GoalRing(progress: goal > 0 ? Double(today.pomodoros) / Double(goal) : 0, size: 12)
+                Text(words ? "\(today.pomodoros) " + L("из", "of") + " \(goal) " + pomodoroNoun(goal) : "\(today.pomodoros)/\(goal)")
+                    .font(.system(size: 11, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(Island.secondary)
             }
-            if summary.focus >= 60, focusTime || summary.pomodoros == 0 {
-                stat("brain", TimerKind.focus.tint, TimerClock.spent(summary.focus), hideSymbol: summary.pomodoros > 0 || !full)
+            if today.tracked >= 60 {
+                HStack(spacing: 3) {
+                    Image(systemName: TimerKind.stopwatch.symbol)
+                        .font(.system(size: 9, weight: .semibold))
+                        .symbolRenderingMode(.monochrome)
+                        .foregroundStyle(TimerKind.stopwatch.tint)
+                    Text(TimerClock.short(today.tracked) + (words ? L(" задач", " on tasks") : ""))
+                        .font(.system(size: 11, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(Island.secondary)
+                }
             }
-            if summary.meetings >= 60 {
-                stat("person.2.fill", LocalMeetings.tint, TimerClock.spent(summary.meetings))
-            }
-            if summary.tracked >= 60, tracked {
-                stat("stopwatch", TimerKind.stopwatch.tint, TimerClock.spent(summary.tracked))
+            if let streak, streak.current >= 2 {
+                HStack(spacing: 2) {
+                    Image(systemName: "flame.fill")
+                        .font(.system(size: 9, weight: .semibold))
+                        .symbolRenderingMode(.monochrome)
+                        .foregroundStyle(streak.todayActive ? TimerKind.countdown.tint : Island.tertiary)
+                    Text("\(streak.current)")
+                        .font(.system(size: 11, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(Island.secondary)
+                }
+                .help(L("Дней подряд", "Days in a row"))
             }
         }
         .fixedSize()
     }
-
-    private func stat(_ symbol: String, _ tint: Color, _ text: String, hideSymbol: Bool = false) -> some View {
-        HStack(spacing: 3) {
-            if !hideSymbol {
-                Image(systemName: symbol).font(.system(size: 9, weight: .semibold)).symbolRenderingMode(.monochrome).foregroundStyle(tint)
-            }
-            Text(text).font(.system(size: 11, weight: .medium)).monospacedDigit().foregroundStyle(Island.secondary)
-        }
-    }
 }
 
-private struct TodayLogView: View {
-    @ObservedObject private var log = TimeLog.shared
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            BackHeader(title: L("Сегодня", "Today")) { TimerNav.shared.show(.main) }
-            let summary = log.today()
-            if summary.items.isEmpty {
-                Text(L("Запустите таймер, помодоро или учёт — здесь появится, на что ушло время.",
-                       "Start a timer, a pomodoro or tracking — this is where your day adds up."))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Island.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.vertical, 8)
-                    .padding(.horizontal, 2)
-            } else {
-                HStack(spacing: 6) {
-                    total(L("Фокус", "Focus"), summary.focus, TimerKind.focus.tint,
-                          extra: summary.pomodoros > 0 ? "×\(summary.pomodoros)" : nil)
-                    total(L("Встречи", "Meetings"), summary.meetings, LocalMeetings.tint)
-                    total(L("Учёт", "Tracked"), summary.tracked, TimerKind.stopwatch.tint)
-                }
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 2) {
-                        ForEach(summary.items) { item in
-                            HStack(spacing: 9) {
-                                Image(systemName: TimeLog.symbol(item.kind))
-                                    .font(.system(size: 9, weight: .semibold))
-                                    .symbolRenderingMode(.monochrome)
-                                    .foregroundStyle(TimeLog.tint(item.kind))
-                                    .frame(width: 18)
-                                Text(item.title)
-                                    .font(.system(size: 13))
-                                    .lineLimit(1)
-                                if item.count > 1 {
-                                    Text("×\(item.count)")
-                                        .font(.system(size: 11, weight: .medium))
-                                        .foregroundStyle(Island.tertiary)
-                                }
-                                Spacer(minLength: 4)
-                                Text(TimerClock.spent(item.seconds))
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .monospacedDigit()
-                                    .foregroundStyle(Island.secondary)
-                            }
-                            .padding(.horizontal, 8)
-                            .frame(height: 26)
-                        }
-                    }
-                    .padding(.horizontal, -6)
-                }
-                .frame(maxHeight: 170)
-            }
-        }
-    }
-
-    private func total(_ title: String, _ seconds: TimeInterval, _ tint: Color, extra: String? = nil) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 4) {
-                Text(title).font(.system(size: 10, weight: .bold)).foregroundStyle(Island.tertiary).lineLimit(1)
-                if let extra {
-                    Text(extra).font(.system(size: 10, weight: .bold)).foregroundStyle(tint)
-                }
-            }
-            Text(seconds >= 60 ? TimerClock.spent(seconds) : "—")
-                .font(.system(size: 14, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Island.card(tint))
-    }
-}
-
-// MARK: - Форма: свой таймер, учёт, встреча
+// MARK: - Форма: свой таймер, секундомер, встреча
 
 private struct TimerComposer: View {
     @State private var kind: TimerNav.ComposerKind
@@ -588,6 +610,8 @@ private struct TimerComposer: View {
     @State private var link = ""
     @FocusState private var focus: Field?
     @ObservedObject private var log = TimeLog.shared
+    /// Return может прийти и в поле (onSubmit), и в кнопку по умолчанию — запускаем один раз.
+    @State private var submitted = false
 
     private enum Field { case title, link }
 
@@ -598,18 +622,7 @@ private struct TimerComposer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 8) {
-                Button { close() } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "chevron.left").font(.system(size: 10, weight: .bold))
-                        Text(L("Назад", "Back")).font(.system(size: 12, weight: .medium))
-                    }
-                    .foregroundStyle(Island.secondary)
-                }
-                .buttonStyle(PressableStyle())
-                Spacer(minLength: 4)
-                kindPicker
-            }
+            BackHeader(title: kind.title) { close() }
 
             field(placeholder, text: $title, symbol: kind.symbol, focused: .title)
 
@@ -637,28 +650,41 @@ private struct TimerComposer: View {
             }
             if kind == .meeting {
                 startRow
-                field(L("Ссылка на звонок (необязательно)", "Call link (optional)"), text: $link, symbol: "link", focused: .link)
-            }
-            if kind == .stopwatch {
-                Text(L("Секундомер считает, сколько ушло на задачу. Остановите — время попадёт в сводку «Сегодня».",
-                       "The stopwatch counts how long a task takes. Stop it and the time lands in Today."))
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Island.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
+                field(L("Ссылка (необязательно)", "Link (optional)"), text: $link, symbol: "link", focused: .link)
             }
 
-            HStack {
-                Spacer()
+            HStack(spacing: 8) {
+                if kind == .countdown {
+                    Button {
+                        withAnimation(navSpring) {
+                            kind = .meeting
+                            minutes = 30
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(L("Встреча вне календаря", "Off-calendar meeting"))
+                                .font(.system(size: 12, weight: .medium))
+                                .lineLimit(1)
+                            Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
+                        }
+                        .foregroundStyle(Island.secondary)
+                    }
+                    .buttonStyle(PressableStyle())
+                    .help(L("Созвон, которого нет в календаре: отсчёт, напоминание и «Войти»",
+                            "A call that isn't in your calendar: countdown, reminder and Join"))
+                }
+                Spacer(minLength: 4)
                 Button(action: submit) {
                     HStack(spacing: 5) {
                         Image(systemName: kind == .meeting && startAt != nil ? "calendar.badge.plus" : "play.fill")
                             .font(.system(size: 10, weight: .bold))
-                        Text(submitTitle).font(.system(size: 12, weight: .semibold))
+                        Text(submitTitle).font(.system(size: 12, weight: .semibold)).lineLimit(1)
                     }
                     .foregroundStyle(.black.opacity(0.85))
                     .padding(.horizontal, 14)
                     .frame(height: 28)
                     .background(Capsule().fill(kind.tint))
+                    .fixedSize()
                 }
                 .buttonStyle(PressableStyle())
                 .keyboardShortcut(.defaultAction)
@@ -670,44 +696,17 @@ private struct TimerComposer: View {
         }
     }
 
-    private var kindPicker: some View {
-        HStack(spacing: 0) {
-            ForEach(TimerNav.ComposerKind.allCases, id: \.self) { item in
-                Button {
-                    withAnimation(navSpring) {
-                        if item == .meeting, kind != .meeting { minutes = 30 }
-                        kind = item
-                    }
-                } label: {
-                    Text(item.name)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(item == kind ? Island.primary : Island.tertiary)
-                        .lineLimit(1)
-                        .padding(.horizontal, 9)
-                        .frame(height: 22)
-                        .background {
-                            if item == kind { Capsule().fill(Island.fillStrong) }
-                        }
-                }
-                .buttonStyle(PressableStyle())
-            }
-        }
-        .padding(2)
-        .background(Capsule().fill(Island.fill))
-    }
-
     private var placeholder: String {
         switch kind {
-        case .countdown: return L("Название (необязательно): чай, стирка…", "Name (optional): tea, laundry…")
-        case .stopwatch: return L("На что уходит время? Код-ревью, почта…", "What are you tracking? Code review, email…")
-        case .meeting: return L("Что за встреча? Созвон с Андреем…", "What's the meeting? Call with Alex…")
+        case .countdown: return L("Название", "Name")
+        case .stopwatch: return L("Над чем работаете?", "What are you working on?")
+        case .meeting: return L("Название встречи", "Meeting name")
         }
     }
 
     private var submitTitle: String {
         switch kind {
-        case .countdown: return L("Старт", "Start")
-        case .stopwatch: return L("Начать учёт", "Start tracking")
+        case .countdown, .stopwatch: return L("Старт", "Start")
         case .meeting: return startAt == nil ? L("Начать сейчас", "Start now") : L("Добавить", "Add")
         }
     }
@@ -732,40 +731,33 @@ private struct TimerComposer: View {
     }
 
     private var durationRow: some View {
-        let presets = kind == .meeting ? LocalMeetings.durationPresets : [5, 10, 15, 25, 45, 60]
+        let presets = kind == .meeting ? [15, 30, 45, 60] : [5, 10, 15, 30]
         return HStack(spacing: 6) {
             SmallIcon("minus") { minutes = max(1, minutes - step(down: true)) }
             Text(Fmt.duration(minutes))
                 .font(.system(size: 13, weight: .semibold, design: .rounded))
                 .monospacedDigit()
-                .frame(minWidth: 62)
+                .frame(minWidth: 58)
                 .lineLimit(1)
+                .fixedSize()
             SmallIcon("plus") { minutes = min(12 * 60, minutes + step(down: false)) }
             Spacer(minLength: 2)
-            ViewThatFits(in: .horizontal) {
-                presetChips(presets)
-                presetChips(Array(presets.prefix(4)))
-                presetChips(Array(presets.prefix(3)))
-            }
-        }
-    }
-
-    private func presetChips(_ presets: [Int]) -> some View {
-        HStack(spacing: 4) {
-            ForEach(presets, id: \.self) { value in
-                Button { minutes = value } label: {
-                    Text("\(value)")
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
-                        .foregroundStyle(minutes == value ? Island.primary : Island.secondary)
-                        .frame(minWidth: 24)
-                        .padding(.horizontal, 3)
-                        .frame(height: 22)
-                        .background(Capsule().fill(minutes == value ? kind.tint.opacity(0.35) : Island.fill))
+            HStack(spacing: 4) {
+                ForEach(presets, id: \.self) { value in
+                    Button { minutes = value } label: {
+                        Text("\(value)")
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .foregroundStyle(minutes == value ? Island.primary : Island.secondary)
+                            .frame(minWidth: 22)
+                            .padding(.horizontal, 2)
+                            .frame(height: 22)
+                            .background(Capsule().fill(minutes == value ? kind.tint.opacity(0.35) : Island.fill))
+                    }
+                    .buttonStyle(PressableStyle())
                 }
-                .buttonStyle(PressableStyle())
             }
+            .fixedSize()
         }
-        .fixedSize()
     }
 
     /// До 10 мин — по минуте, до часа — по 5, дальше — по 15.
@@ -781,12 +773,14 @@ private struct TimerComposer: View {
             Text(L("Начало", "Starts"))
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Island.tertiary)
+                .fixedSize()
             SmallIcon("minus") { shiftStart(-5) }
             Text(startLabel)
                 .font(.system(size: 13, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .lineLimit(1)
-                .frame(minWidth: 62)
+                .frame(minWidth: 52)
+                .fixedSize()
             SmallIcon("plus") { shiftStart(5) }
             Spacer(minLength: 2)
             if startAt != nil {
@@ -797,6 +791,7 @@ private struct TimerComposer: View {
                         .padding(.horizontal, 9)
                         .frame(height: 22)
                         .background(Capsule().fill(Island.fill))
+                        .fixedSize()
                 }
                 .buttonStyle(PressableStyle())
             }
@@ -826,6 +821,8 @@ private struct TimerComposer: View {
     }
 
     private func submit() {
+        guard !submitted else { return }
+        submitted = true
         switch kind {
         case .countdown:
             TimerService.shared.startCountdown(minutes: minutes, title: title)
@@ -848,6 +845,7 @@ private struct TimerComposer: View {
 struct TimerAlertBanner: View {
     let alert: TimerAlert
     @ObservedObject private var service = TimerService.shared
+    @ObservedObject private var settings = AppSettings.shared
 
     private var tint: Color { alert.finished.kind.tint }
 
@@ -862,7 +860,6 @@ struct TimerAlertBanner: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(headline)
                     .font(.system(size: 13, weight: .bold))
-                    .symbolRenderingMode(.monochrome)
                     .foregroundStyle(tint)
                     .lineLimit(1)
                 Text(subtitle)
@@ -870,6 +867,7 @@ struct TimerAlertBanner: View {
                     .foregroundStyle(Island.secondary)
                     .lineLimit(1)
             }
+            .layoutPriority(1)
             Spacer(minLength: 6)
             actions
             CloseButton(help: L("Готово", "Done")) { service.dismissAlert() }
@@ -892,10 +890,11 @@ struct TimerAlertBanner: View {
         switch finished.kind {
         case .focus:
             let minutes = Int((alert.next?.duration ?? 300) / 60)
-            let rest = alert.next?.kind == .longBreak ? L("длинный перерыв", "long break") : L("перерыв", "break")
+            let day = TimeLog.shared.liveDays()[DayKey(Date())]?.pomodoros ?? 0
+            let progress = L("сегодня \(day) из \(settings.goalPomodoros)", "\(day) of \(settings.goalPomodoros) today")
             return alert.nextStarted
-                ? L("Идёт \(rest) — \(minutes) мин", "\(rest.capitalizedFirst) — \(minutes) min, running")
-                : L("Время на \(rest): \(minutes) мин", "Time for a \(rest): \(minutes) min")
+                ? L("Перерыв \(minutes) мин идёт · ", "\(minutes)-min break running · ") + progress
+                : L("Перерыв \(minutes) мин · ", "\(minutes)-min break · ") + progress
         case .shortBreak, .longBreak:
             let round = alert.next?.round ?? 1
             return alert.nextStarted
@@ -909,11 +908,13 @@ struct TimerAlertBanner: View {
     @ViewBuilder
     private var actions: some View {
         if alert.finished.kind == .countdown {
-            Pill("+1") { service.again(minutes: 1) }
-            Pill("+5") { service.again(minutes: 5) }
+            let original = max(1, Int(((alert.finished.duration ?? 300) / 60).rounded()))
+            Pill(L("Ещё раз", "Again"), symbol: "arrow.clockwise") { service.again(minutes: original) }
+                .help(L("Запустить снова на \(original) мин", "Run it again for \(original) min"))
+            Pill("+5 " + L("мин", "min")) { service.again(minutes: 5) }
         } else if let next = alert.next, !alert.nextStarted {
             Button { service.startNext() } label: {
-                Text(next.kind == .focus ? L("Фокус", "Focus") : L("Перерыв", "Break"))
+                Text(next.kind == .focus ? L("Начать фокус", "Start focus") : L("Начать перерыв", "Start break"))
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.black.opacity(0.85))
                     .padding(.horizontal, 12)
@@ -935,20 +936,22 @@ struct ActiveTimerStrip: View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             HStack(spacing: 9) {
                 TimerRing(timer: timer, date: context.date, size: 18, lineWidth: 2, symbolSize: 8)
-                Text(timer.displayTitle)
+                Text(timerLabel(timer))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Island.secondary)
                     .lineLimit(1)
                 if service.timers.count > 1 {
-                    Text("+\(service.timers.count - 1)")
+                    Text(L("ещё \(service.timers.count - 1)", "+\(service.timers.count - 1) more"))
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Island.tertiary)
+                        .fixedSize()
                 }
                 Spacer(minLength: 4)
                 Text(timer.clock(at: context.date))
                     .font(.system(size: 13, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(timer.isRunning ? timer.kind.tint : Island.tertiary)
+                    .fixedSize()
                 SmallIcon(timer.isRunning ? "pause.fill" : "play.fill") { service.toggle(timer.id) }
             }
             .padding(.horizontal, 10)
@@ -956,6 +959,7 @@ struct ActiveTimerStrip: View {
             .background(RoundedRectangle(cornerRadius: Island.cardRadius, style: .continuous).fill(timer.kind.tint.opacity(0.1)))
             .contentShape(Rectangle())
             .onTapGesture { IslandNav.shared.show(.timers) }
+            .help(L("Открыть таймеры", "Open timers"))
         }
     }
 }
@@ -988,11 +992,9 @@ struct TimerLeadingWing: View {
                                 .stroke(wing.timer.kind.tint.opacity(wing.timer.isRunning ? 1 : 0.45),
                                         style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                                 .rotationEffect(.degrees(-90))
-                                .animation(.linear(duration: 1), value: context.date)
                             if !wing.timer.isRunning {
                                 Image(systemName: "pause.fill")
                                     .font(.system(size: 6, weight: .bold))
-                                    .symbolRenderingMode(.monochrome)
                                     .foregroundStyle(wing.timer.kind.tint)
                             }
                         }
@@ -1040,18 +1042,21 @@ struct TimerTrailingWing: View {
 
 // MARK: - Мелкие кнопки
 
-/// Круглая кнопка 28 pt; prominent — залита цветом таймера.
+/// Круглая кнопка; prominent — залита цветом таймера.
 struct RoundIcon: View {
     let symbol: String
     var prominent = false
     var tint: Color = .white
+    var size: CGFloat = 30
     var help = ""
     let action: () -> Void
 
-    init(_ symbol: String, prominent: Bool = false, tint: Color = .white, help: String = "", action: @escaping () -> Void) {
+    init(_ symbol: String, prominent: Bool = false, tint: Color = .white, size: CGFloat = 30, help: String = "",
+         action: @escaping () -> Void) {
         self.symbol = symbol
         self.prominent = prominent
         self.tint = tint
+        self.size = size
         self.help = help
         self.action = action
     }
@@ -1059,9 +1064,9 @@ struct RoundIcon: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 11, weight: .bold))
+                .font(.system(size: size * 0.37, weight: .bold))
                 .foregroundStyle(prominent ? Color.black.opacity(0.85) : Island.primary)
-                .frame(width: 30, height: 30)
+                .frame(width: size, height: size)
                 .background(Circle().fill(prominent ? tint : Island.fillStrong))
                 .contentTransition(.symbolEffect(.replace))
         }
@@ -1129,19 +1134,21 @@ struct BackHeader: View {
     let onBack: () -> Void
 
     var body: some View {
-        HStack {
+        HStack(spacing: 8) {
             Button(action: onBack) {
                 HStack(spacing: 3) {
                     Image(systemName: "chevron.left").font(.system(size: 10, weight: .bold))
                     Text(L("Назад", "Back")).font(.system(size: 12, weight: .medium))
                 }
                 .foregroundStyle(Island.secondary)
+                .fixedSize()
             }
             .buttonStyle(PressableStyle())
-            Spacer()
+            Spacer(minLength: 4)
             Text(title)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Island.tertiary)
+                .lineLimit(1)
         }
         .padding(.horizontal, 2)
     }

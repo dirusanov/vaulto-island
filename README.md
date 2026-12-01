@@ -59,8 +59,13 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/timers.png" alt="Timers tab: a countdown, Pomodoro focus, tracked time and an off-calendar meeting" width="820"><br>
-  <sub>Timers, Pomodoro and tracking in one tab — plus meetings that aren't in your calendar. <i>Today</i> adds up where the time went.</sub>
+  <img src="docs/screenshots/timers.png" alt="Timers tab: a countdown, a Pomodoro focus, a stopwatch task and today's progress" width="820"><br>
+  <sub>Timers, Pomodoro and a stopwatch in one tab. The bottom line is today: pomodoros toward your goal, task time, streak.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/progress.png" alt="Progress: daily goal ring, streak, week bars and tasks" width="820"><br>
+  <sub>Progress: the goal for today, your streak, the week and where the time went.</sub>
 </p>
 
 <table>
@@ -89,9 +94,10 @@
 | ⏱ **Meeting countdown** | Wings around the notch from 5–30 min before a meeting (you choose). Seconds in the last minute, a progress ring while it runs. Back-to-back meetings hand over automatically. |
 | 🎥 **One-click join** | A button per meeting link, labelled with the service. Outlook SafeLinks and Google redirect links are unwrapped. |
 | 🙈 **Dismiss early** | Meeting ended early or you're skipping it? Hit ×. Changed your mind — *Restore*. |
-| 🍅 **Timers & Pomodoro** | Countdowns in one click (5–45 min or your own, with a name), a stopwatch to track how long a task really takes, and Pomodoro with focus rounds, short and long breaks. Pause, +1/+5 min, skip a phase. The ring and time sit next to the notch; when time is up the island rings (any macOS sound, repeat until you react) and peeks; an optional soft tick 1 or 5 minutes before the end. Background sound while you work: clock ticking, ticking with rain, white/pink/brown noise. |
+| 🍅 **Timers & Pomodoro** | One click for Pomodoro, a stopwatch for a task, or a 5–30 min timer (or your own, with a name). Pause, +1/+5 min, skip a phase. The ring and time sit next to the notch; when time is up the island rings and peeks, with *Again* and *+5 min*. Optional soft tick before the end and background sound while you work: clock ticking, ticking with rain, white/pink/brown noise. |
 | 👥 **Meetings that aren't in your calendar** | A call someone pinged you about, a chat at 15:00: add it in the island (now or later today, any length, optional call link). It gets the same countdown, reminders and *Join* button as calendar events — and stays only in the island. |
-| 📈 **Your day** | *Today* adds up focus, Pomodoros, meetings and tracked time by name. History stays on your Mac (90 days). |
+| 📈 **Progress** | A daily goal ring, a streak, the week in bars and time per task. Pomodoros and stopwatch tasks count; kitchen timers and meetings don't. Half a year at a glance in Settings. History stays on your Mac. |
+| 🟢 **Meeting started** | When a meeting begins, the island opens for a few seconds with its name and a *Join* button, and the notch glows for the first minute — hard to miss even deep in work. Adjustable in Settings. |
 | 🔔 **Gentle reminders** | 10 and 5 minutes before (configurable) the island bounces (or peeks for 2.5 s) with a soft trackpad tap — and, if you like, a sound. It never steals focus. |
 | 🪞 **Camera mirror** | Check your hair before the call — right from the notch. The camera runs only while the mirror is visible. |
 | 🎙 **Dictation** | With [Vaulto Note](https://github.com/dirusanov/vaulto-note-mac) (free offline Whisper dictation), the notch shows a red dot, your voice level and a timer while you speak, then a checkmark when the text lands. |

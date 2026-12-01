@@ -31,6 +31,13 @@ final class LocalMeetings: ObservableObject {
     }
     private var demo = false
     private let key = "islet.localMeetings"
+    /// Начатые «сейчас» руками — о их начале не объявляем.
+    private var startedNow = Set<UUID>()
+
+    func startedByUser(_ event: AgendaEvent) -> Bool {
+        guard let id = Self.uuid(of: event) else { return false }
+        return startedNow.contains(id)
+    }
 
     private init() {
         // Прямо в хранилище обёртки, минуя didSet: присваивание `items` здесь вызвало бы
@@ -61,6 +68,7 @@ final class LocalMeetings: ObservableObject {
             start: start, end: start.addingTimeInterval(TimeInterval(max(1, minutes) * 60)),
             link: url?.isEmpty == false ? url : nil
         )
+        if start <= Date().addingTimeInterval(30) { startedNow.insert(meeting.id) }
         withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { items.append(meeting) }
         log("local meeting: «\(meeting.title)» \(meeting.start) +\(minutes) min")
     }
@@ -69,6 +77,13 @@ final class LocalMeetings: ObservableObject {
         guard let id = Self.uuid(of: event), let index = items.firstIndex(where: { $0.id == id }) else { return }
         let now = Date()
         // Встреча уже «закончилась», но идёт дальше — продлеваем от текущего момента.
+        if items[index].logged {
+            // Уже записана в историю — убрать запись, чтобы после продления не посчитать дважды.
+            let meeting = items[index]
+            TimeLog.shared.removeEntries {
+                $0.kind == "meeting" && $0.title == meeting.title && abs($0.start.timeIntervalSince(meeting.start)) < 2
+            }
+        }
         items[index].end = max(items[index].end, now).addingTimeInterval(TimeInterval(minutes * 60))
         items[index].logged = false
     }
@@ -130,6 +145,12 @@ final class LocalMeetings: ObservableObject {
                 isVideoCall: isMeeting
             )
         }
+    }
+
+    /// Идущая сейчас встреча вне календаря (первая по началу).
+    var running: AgendaEvent? {
+        let now = Date()
+        return agendaEvents.filter { $0.start <= now && $0.end > now }.min { $0.start < $1.start }
     }
 
     /// Встречи вне календаря, которые идут или будут сегодня.

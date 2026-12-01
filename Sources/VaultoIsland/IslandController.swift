@@ -46,6 +46,9 @@ final class IslandController {
         CalendarService.shared.onReminder = { [weak self] event, lead in
             self?.presentReminder(event: event, lead: lead)
         }
+        window.onMeetingStarted = { [weak self] event in
+            self?.presentMeetingStart(event)
+        }
         TimerService.shared.onFinish = { [weak self] alert in
             self?.window.timerFinished(alert)
         }
@@ -87,6 +90,35 @@ final class IslandController {
             try? await Task.sleep(for: .seconds(30))
             guard !Task.isCancelled else { return }
             if ReminderCenter.shared.pending != nil { ReminderCenter.shared.dismiss() }
+        }
+    }
+
+    /// Встреча началась: зелёный баннер «Встреча началась» с названием и «Войти»,
+    /// остров раскрывается на несколько секунд (по настройке), наведение оставляет его открытым.
+    func presentMeetingStart(_ event: AgendaEvent) {
+        let settings = AppSettings.shared
+        // Человек диктует — не отвлекаем раскрытием, хватит подпрыгивания и свечения.
+        let dictating: Bool = {
+            if case .recording = DictationService.shared.activity { return true }
+            return false
+        }()
+        ReminderCenter.shared.pending = MeetingReminder(id: "\(event.id)@start", event: event, lead: 0)
+        if settings.reminderSound != TimerSounds.silent {
+            TimerSounds.shared.play(settings.reminderSound)
+        }
+        if settings.haptics {
+            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+        }
+        if settings.meetingStartPeek, !dictating {
+            window.peek(seconds: Double(settings.meetingStartPeekSeconds))
+        } else {
+            window.nudge()
+        }
+        reminderTask?.cancel()
+        reminderTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(60))
+            guard !Task.isCancelled else { return }
+            if ReminderCenter.shared.pending?.lead == 0 { ReminderCenter.shared.dismiss() }
         }
     }
 

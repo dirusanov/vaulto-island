@@ -41,6 +41,12 @@ final class AppSettings: ObservableObject {
         var id: String { rawValue }
     }
     @Published var reminderStyle: ReminderStyle { didSet { save(reminderStyle.rawValue, "reminderStyle") } }
+    /// Встреча началась — раскрыть остров на несколько секунд: что за встреча и «Войти».
+    @Published var meetingStartPeek: Bool { didSet { save(meetingStartPeek, "meetingStartPeek") } }
+    @Published var meetingStartPeekSeconds: Int { didSet { save(meetingStartPeekSeconds, "meetingStartPeekSeconds") } }
+    /// Первую минуту встречи кольцо у выреза светится и пульсирует.
+    @Published var meetingStartGlow: Bool { didSet { save(meetingStartGlow, "meetingStartGlow") } }
+    static let meetingStartPeekOptions = [5, 10, 20]
 
     @Published var mediaPlayer: Bool { didSet { save(mediaPlayer, "mediaPlayer") } }
     @Published var mediaWings: Bool { didSet { save(mediaWings, "mediaWings") } }
@@ -78,6 +84,10 @@ final class AppSettings: ObservableObject {
             TimerSounds.shared.updateNoise()
         }
     }
+    /// Цель на день — столько помидоров.
+    @Published var goalPomodoros: Int { didSet { save(goalPomodoros, "goalPomodoros") } }
+    /// Выходные без фокуса не обрывают серию.
+    @Published var streakSkipsWeekends: Bool { didSet { save(streakSkipsWeekends, "streakSkipsWeekends") } }
     /// Тихий сигнал за N минут до конца таймера (0 — выключено).
     @Published var timerWarning: Int { didSet { save(timerWarning, "timerWarning") } }
     /// Звук напоминания о встрече ("none" — без звука).
@@ -104,6 +114,9 @@ final class AppSettings: ObservableObject {
         meetingLead = get("meetingLead", 15)
         hiddenCalendars = Set(get("hiddenCalendars", [String]()))
         reminderStyle = ReminderStyle(rawValue: get("reminderStyle", "bump")) ?? .bump
+        meetingStartPeek = get("meetingStartPeek", true)
+        meetingStartPeekSeconds = get("meetingStartPeekSeconds", 10)
+        meetingStartGlow = get("meetingStartGlow", true)
         mediaPlayer = get("mediaPlayer", true)
         mediaWings = get("mediaWings", true)
         dictationWings = get("dictationWings", true)
@@ -125,6 +138,8 @@ final class AppSettings: ObservableObject {
         noiseVolume = get("noiseVolume", 0.35)
         noiseScope = NoiseScope(rawValue: get("noiseScope", "focus")) ?? .focus
         timerWarning = get("timerWarning", 0)
+        goalPomodoros = get("goalPomodoros", 6)
+        streakSkipsWeekends = get("streakSkipsWeekends", true)
         reminderSound = get("reminderSound", "none")
     }
 

@@ -121,6 +121,16 @@ enum TimerClock {
         return full(seconds, countdown: countdown)
     }
 
+    /// Коротко для статистики: «1 ч 15 м», «40 м» / «1h 15m», «40m».
+    @MainActor static func short(_ seconds: TimeInterval) -> String {
+        let minutes = Int(seconds / 60)
+        let h = minutes / 60, m = minutes % 60
+        let ru = AppSettings.shared.lang != .en
+        if h == 0 { return ru ? "\(m) м" : "\(m)m" }
+        if m == 0 { return ru ? "\(h) ч" : "\(h)h" }
+        return ru ? "\(h) ч \(m) м" : "\(h)h \(m)m"
+    }
+
     /// «1 ч 15 мин», «40 мин», «< 1 мин».
     @MainActor static func spent(_ seconds: TimeInterval) -> String {
         let minutes = Int(seconds / 60)
@@ -155,7 +165,7 @@ struct TimerWing: Equatable {
 final class TimerService: ObservableObject {
     static let shared = TimerService()
     static let maxTimers = 6
-    static let countdownPresets = [5, 10, 15, 25, 45]
+    static let countdownPresets = [5, 10, 15, 30]
 
     @Published private(set) var timers: [IslandTimer] = [] {
         didSet {
@@ -332,6 +342,11 @@ final class TimerService: ObservableObject {
         var timer = timers[index]
         let now = Date()
         if timer.isRunning {
+            // Время уже вышло — не «замораживать» 0:00 на паузе, а завершить как положено.
+            if let remaining = timer.remaining(at: now), remaining <= 0 {
+                finish(timer, at: now)
+                return
+            }
             timer.accumulated = timer.elapsed(at: now)
             timer.runningSince = nil
         } else {
@@ -357,6 +372,7 @@ final class TimerService: ObservableObject {
     /// Помодоро: закончить фазу сейчас и сразу начать следующую.
     func skip(_ id: UUID) {
         guard let timer = timers.first(where: { $0.id == id }), timer.kind.isPomodoro else { return }
+        dismissAlert()
         finish(timer, at: Date(), skipped: true)
     }
 
@@ -369,8 +385,19 @@ final class TimerService: ObservableObject {
 
     private func finish(_ timer: IslandTimer, at now: Date, skipped: Bool = false) {
         timers.removeAll { $0.id == timer.id }
-        let elapsed = min(timer.elapsed(at: now), timer.duration ?? .greatestFiniteMagnitude)
-        record(timer, at: now, completed: !skipped)
+        // Закончился давно (Mac спал или приложение было закрыто): записать с настоящим временем
+        // окончания и тихо — без звонка, баннера и автозапуска следующей фазы.
+        var stale = false
+        var endedAt = now
+        if !skipped, let duration = timer.duration, let since = timer.runningSince {
+            let expectedEnd = since.addingTimeInterval(duration - timer.accumulated)
+            if now.timeIntervalSince(expectedEnd) > 120 {
+                stale = true
+                endedAt = expectedEnd
+            }
+        }
+        let elapsed = min(timer.elapsed(at: endedAt), timer.duration ?? .greatestFiniteMagnitude)
+        record(timer, at: endedAt, completed: !skipped)
 
         let settings = AppSettings.shared
         var next: IslandTimer?
@@ -385,9 +412,9 @@ final class TimerService: ObservableObject {
             next = makePhase(.focus, round: pomodoroDone + 1)
             autoStart = autoStart || settings.pomodoroAutoFocus
         }
-        if let next, autoStart { add(next) }
-        log("timer finished: \(timer.kind.rawValue) «\(timer.title)» skipped=\(skipped) next=\(next?.kind.rawValue ?? "—") auto=\(autoStart)")
-        guard !skipped else { return }
+        if let next, autoStart, !stale { add(next) }
+        log("timer finished: \(timer.kind.rawValue) «\(timer.title)» skipped=\(skipped) stale=\(stale) next=\(next?.kind.rawValue ?? "—") auto=\(autoStart)")
+        guard !skipped, !stale else { return }
 
         let alert = TimerAlert(finished: timer, next: next, nextStarted: next != nil && autoStart, at: now)
         self.alert = alert
@@ -428,7 +455,8 @@ final class TimerService: ObservableObject {
 
     private func record(_ timer: IslandTimer, at now: Date, completed: Bool) {
         let elapsed = min(timer.elapsed(at: now), timer.duration ?? .greatestFiniteMagnitude)
-        TimeLog.shared.add(kind: timer.kind.logKind, title: timer.title, seconds: elapsed, end: now, completed: completed)
+        TimeLog.shared.add(kind: timer.kind.logKind, title: timer.title, seconds: elapsed, end: now,
+                           completed: completed, planned: timer.duration)
     }
 
     // MARK: Persistence
@@ -489,27 +517,18 @@ struct TimeEntry: Codable, Identifiable, Equatable {
     let start: Date
     let end: Date
     var completed: Bool
+    /// Задуманная длина (фокус, таймер). nil — секундомер, встреча или записи до 0.14.
+    var planned: TimeInterval? = nil
 
     var seconds: TimeInterval { end.timeIntervalSince(start) }
-}
 
-struct DaySummary {
-    struct Item: Identifiable {
-        var id: String { kind + "|" + title }
-        let kind: String
-        let title: String
-        var seconds: TimeInterval
-        var count: Int
+    /// Помидор засчитан: доведён до конца или пройден хотя бы наполовину (как точки раундов).
+    var countsAsPomodoro: Bool {
+        guard kind == "focus" else { return false }
+        if completed { return true }
+        guard let planned, planned > 0 else { return false }
+        return seconds >= planned / 2
     }
-
-    var focus: TimeInterval = 0
-    var pomodoros = 0
-    var meetings: TimeInterval = 0
-    /// Таймеры и секундомеры.
-    var tracked: TimeInterval = 0
-    var items: [Item] = []
-
-    var isEmpty: Bool { focus + meetings + tracked < 60 && pomodoros == 0 }
 }
 
 @MainActor
@@ -517,7 +536,7 @@ final class TimeLog: ObservableObject {
     static let shared = TimeLog()
     /// Короче не пишем: случайный старт и сразу стоп.
     static let minimum: TimeInterval = 30
-    static let keepDays = 90
+    static let keepDays = 365
 
     @Published private(set) var entries: [TimeEntry] = []
     private var demo = false
@@ -525,7 +544,10 @@ final class TimeLog: ObservableObject {
     private let url: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        return base.appendingPathComponent("Vaulto Island", isDirectory: true).appendingPathComponent("time-log.json")
+        // Сборки с другим bundle id (тесты, разработка) пишут в свою папку, не в историю пользователя.
+        let bundle = Bundle.main.bundleIdentifier ?? "dev"
+        let folder = bundle == "com.vaulto.island" ? "Vaulto Island" : "Vaulto Island (\(bundle))"
+        return base.appendingPathComponent(folder, isDirectory: true).appendingPathComponent("time-log.json")
     }()
 
     private init() {
@@ -535,16 +557,21 @@ final class TimeLog: ObservableObject {
         entries = saved.filter { $0.end > horizon }
     }
 
-    func add(kind: String, title: String, seconds: TimeInterval, end: Date, completed: Bool) {
+    func add(kind: String, title: String, seconds: TimeInterval, end: Date, completed: Bool, planned: TimeInterval? = nil) {
         guard seconds >= Self.minimum else { return }
         let entry = TimeEntry(kind: kind, title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-                              start: end.addingTimeInterval(-seconds), end: end, completed: completed)
+                              start: end.addingTimeInterval(-seconds), end: end, completed: completed, planned: planned)
         entries.append(entry)
         save()
     }
 
     func clear() {
         entries = []
+        save()
+    }
+
+    func removeEntries(_ match: (TimeEntry) -> Bool) {
+        entries.removeAll(where: match)
         save()
     }
 
@@ -563,48 +590,10 @@ final class TimeLog: ObservableObject {
         var seen = Set<String>()
         var result: [String] = []
         for entry in entries.reversed() where !entry.title.isEmpty && entry.kind != "focus" && entry.kind != "break" {
-            if seen.insert(entry.title.lowercased()).inserted { result.append(entry.title) }
+            if seen.insert(Self.normalize(entry.title)).inserted { result.append(entry.title) }
             if result.count == 6 { break }
         }
         return result
-    }
-
-    /// Сводка за сегодня: записанное + то, что идёт прямо сейчас.
-    func today(now: Date = Date()) -> DaySummary {
-        let cal = Calendar.current
-        var rows: [(kind: String, title: String, seconds: TimeInterval, completed: Bool)] =
-            entries.filter { cal.isDate($0.end, inSameDayAs: now) }.map { ($0.kind, $0.title, $0.seconds, $0.completed) }
-        for timer in TimerService.shared.timers {
-            let elapsed = min(timer.elapsed(at: now), timer.duration ?? .greatestFiniteMagnitude)
-            if elapsed >= Self.minimum { rows.append((timer.kind.logKind, timer.title, elapsed, false)) }
-        }
-        for meeting in LocalMeetings.shared.items where !meeting.logged && meeting.start <= now && cal.isDateInToday(meeting.start) {
-            rows.append(("meeting", meeting.title, min(now, meeting.end).timeIntervalSince(meeting.start), false))
-        }
-
-        var summary = DaySummary()
-        var items: [String: DaySummary.Item] = [:]
-        for row in rows {
-            switch row.kind {
-            case "focus":
-                summary.focus += row.seconds
-                if row.completed { summary.pomodoros += 1 }
-            case "meeting": summary.meetings += row.seconds
-            case "break": continue
-            default: summary.tracked += row.seconds
-            }
-            let title = row.title.isEmpty ? Self.kindName(row.kind) : row.title
-            let key = row.kind + "|" + title.lowercased()
-            if var item = items[key] {
-                item.seconds += row.seconds
-                item.count += 1
-                items[key] = item
-            } else {
-                items[key] = DaySummary.Item(kind: row.kind, title: title, seconds: row.seconds, count: 1)
-            }
-        }
-        summary.items = items.values.sorted { $0.seconds > $1.seconds }
-        return summary
     }
 
     static func kindName(_ kind: String) -> String {
@@ -637,17 +626,34 @@ final class TimeLog: ObservableObject {
         }
     }
 
+    /// Демо: три недели истории — столбики, серия, выполненная цель, задачи с разным написанием.
     func loadDemo() {
         demo = true
-        let now = Date()
-        func at(_ minutesAgo: Double, _ length: Double, _ kind: String, _ title: String, _ done: Bool = true) -> TimeEntry {
-            let end = now.addingTimeInterval(-minutesAgo * 60)
-            return TimeEntry(kind: kind, title: title, start: end.addingTimeInterval(-length * 60), end: end, completed: done)
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        var list: [TimeEntry] = []
+        func add(_ dayOffset: Int, _ hour: Double, _ minutes: Double, _ kind: String, _ title: String = "", done: Bool = true) {
+            guard let day = cal.date(byAdding: .day, value: -dayOffset, to: today) else { return }
+            let start = day.addingTimeInterval(hour * 3600)
+            guard start.addingTimeInterval(minutes * 60) < Date() else { return }
+            list.append(TimeEntry(kind: kind, title: title, start: start, end: start.addingTimeInterval(minutes * 60),
+                                  completed: done, planned: kind == "focus" ? 25 * 60 : nil))
         }
-        entries = [
-            at(150, 25, "focus", ""), at(120, 25, "focus", ""),
-            at(90, 45, "meeting", L("Синк с дизайном", "Design sync")),
-            at(40, 32, "stopwatch", "Code review"),
-        ]
+        // Сегодня: 2 помидора, код-ревью, встреча и чайник — последние две не в статистике.
+        add(0, 9, 25, "focus"); add(0, 9.5, 25, "focus")
+        add(0, 10.2, 32, "stopwatch", "Code review")
+        add(0, 11, 45, "meeting", L("Синк с дизайном", "Design sync"))
+        add(0, 11.9, 4, "countdown", L("Чай", "Tea"))
+        let pattern: [(Int, Int, Double)] = [(1, 6, 50), (2, 4, 30), (3, 7, 75), (4, 5, 0), (5, 0, 0), (6, 0, 0),
+                                             (7, 3, 40), (8, 6, 20), (9, 5, 60), (10, 2, 0), (11, 4, 35),
+                                             (14, 6, 30), (15, 3, 45), (16, 5, 25), (17, 4, 0), (18, 2, 50)]
+        for (offset, pomodoros, tracked) in pattern {
+            for n in 0..<pomodoros { add(offset, 9 + Double(n) * 0.5, 25, "focus") }
+            if tracked > 0 { add(offset, 14, tracked, "stopwatch", offset % 3 == 0 ? "Code review" : (offset % 3 == 1 ? "Почта" : "Ёлка проекта")) }
+        }
+        add(2, 16, 20, "stopwatch", "code  review")
+        add(3, 17, 15, "stopwatch", "Елка проекта")
+        entries = list.sorted { $0.end < $1.end }
     }
+
 }

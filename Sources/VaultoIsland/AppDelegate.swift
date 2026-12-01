@@ -24,6 +24,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         UpdateManager.shared.start()
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { AppLocation.offerMoveIfNeeded() }
 
+        if ProcessInfo.processInfo.environment["ISLAND_SELFTEST"] == "stats" {
+            exit(StatsSelfTest.run() ? 0 : 1)
+        }
         let island = IslandController()
         island.start()
         self.island = island

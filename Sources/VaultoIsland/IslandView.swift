@@ -176,8 +176,17 @@ enum IslandTab: String, CaseIterable {
         switch self {
         case .calendar: return "calendar"
         case .timers: return "timer"
-        case .system: return "gauge.with.dots.needle.33percent"
+        case .system: return "cpu"
         case .mirror: return "camera.fill"
+        }
+    }
+
+    @MainActor var title: String {
+        switch self {
+        case .calendar: return L("Календарь", "Calendar")
+        case .timers: return L("Таймеры и помодоро", "Timers & Pomodoro")
+        case .system: return L("Система: процессор, память, диск", "System: CPU, memory, disk")
+        case .mirror: return L("Камера", "Camera")
         }
     }
 }
@@ -242,7 +251,7 @@ struct IslandExpandedView: View {
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
-            if tab != .timers, settings.timersTab, let active = timers.primary {
+            if tab != .timers, settings.timersTab, timers.alert == nil, let active = timers.primary {
                 ActiveTimerStrip(timer: active)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
@@ -265,7 +274,7 @@ struct IslandExpandedView: View {
                 Group {
                     switch tab {
                     case .calendar: CalendarTabView()
-                    case .timers: TimersTabView()
+                    case .timers: TimersTabView().environment(\.timersNarrow, showsPlayer)
                     case .system: SystemTabView()
                     case .mirror: MirrorTabView(height: showsPlayer ? 151 : 205)
                     }
@@ -287,6 +296,10 @@ struct IslandExpandedView: View {
         .padding(.bottom, Island.padding)
         .foregroundStyle(Island.primary)
         .environment(\.locale, settings.locale)
+        .onChange(of: tab) { _, newTab in
+            // Форма держит остров открытым и забирает клавиатуру — уйти с вкладки значит закрыть её.
+            if newTab != .timers, TimerNav.shared.composing { TimerNav.shared.screen = .main }
+        }
         .onChange(of: reminders.pending) { _, newValue in
             if newValue != nil, nav.tab == .system { nav.show(.calendar) }
         }
@@ -328,6 +341,7 @@ struct IslandHeader: View {
                                     }
                             }
                             .buttonStyle(PressableStyle())
+                            .help(item.title)
                         }
                     }
                     .padding(2)
@@ -419,18 +433,22 @@ struct BatteryBadge: View {
 struct ReminderBanner: View {
     let reminder: MeetingReminder
 
+    /// Начало встречи — зелёным, предупреждение заранее — оранжевым.
+    private var started: Bool { reminder.lead == 0 }
+    private var tint: Color { started ? Island.join : .orange }
+
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "bell.fill")
+            Image(systemName: started ? (reminder.event.isVideoCall ? "video.fill" : "person.2.fill") : "bell.fill")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.orange)
+                .foregroundStyle(tint)
                 .symbolEffect(.pulse, options: .repeating)
 
             VStack(alignment: .leading, spacing: 1) {
                 TimelineView(.periodic(from: .now, by: 5)) { _ in
                     Text(headline)
                         .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(tint)
                 }
                 Text(reminder.event.title)
                     .font(.system(size: 12, weight: .medium))
@@ -447,11 +465,18 @@ struct ReminderBanner: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .background(RoundedRectangle(cornerRadius: Island.cardRadius, style: .continuous).fill(Color.orange.opacity(0.14)))
+        .background(RoundedRectangle(cornerRadius: Island.cardRadius, style: .continuous).fill(tint.opacity(0.15)))
+        .overlay {
+            if started {
+                RoundedRectangle(cornerRadius: Island.cardRadius, style: .continuous)
+                    .strokeBorder(tint.opacity(0.45), lineWidth: 1)
+            }
+        }
     }
 
     private var headline: String {
         let seconds = reminder.event.start.timeIntervalSinceNow
+        if started, seconds > -120 { return L("Встреча началась", "Meeting started") }
         if seconds <= 0 { return L("Встреча идёт", "Meeting in progress") }
         if seconds <= 90 { return L("Начинается", "Starting now") }
         return L("Встреча ", "Meeting ") + Fmt.until(seconds)

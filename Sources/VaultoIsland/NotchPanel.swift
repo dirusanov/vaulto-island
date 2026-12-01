@@ -270,6 +270,10 @@ final class IslandWindowController {
     private var peekTask: Task<Void, Never>?
     private var meetingTimer: Timer?
     private var meetingStage: MeetingActivity.Stage?
+    /// Встречи, о начале которых уже объявили (id@start).
+    private var announcedStarts = Set<String>()
+    /// Встреча только что началась — контроллер показывает остров с баннером.
+    var onMeetingStarted: ((AgendaEvent) -> Void)?
     private var closeTask: Task<Void, Never>?
     private var openTask: Task<Void, Never>?
     private(set) var screen: NSScreen?
@@ -439,6 +443,9 @@ final class IslandWindowController {
             log("meeting wings: \(activity.map { "«\($0.event.title)» \(String(describing: $0.stage(at: now)))" } ?? "нет")")
             withAnimation(.spring(response: 0.5, dampingFraction: 0.78)) { state.meeting = activity }
         }
+        if let activity, stage == .live || stage == .ending {
+            announceStartIfNeeded(activity.event, now: now)
+        }
         if stage != meetingStage {
             let previous = meetingStage
             meetingStage = stage
@@ -500,6 +507,20 @@ final class IslandWindowController {
         guard TimerNav.shared.composing else { return }
         guard !islandScreenRect.insetBy(dx: -12, dy: -14).contains(NSEvent.mouseLocation) else { return }
         TimerNav.shared.show(.main)
+    }
+
+    /// Один раз на встречу, в первую минуту: не при запуске посреди встречи и не для той,
+    /// которую человек только что сам начал кнопкой «Встреча».
+    private func announceStartIfNeeded(_ event: AgendaEvent, now: Date) {
+        let key = DismissedMeetings.key(event)
+        guard !announcedStarts.contains(key) else { return }
+        announcedStarts.insert(key)
+        if announcedStarts.count > 200 { announcedStarts = [key] }
+        let sinceStart = now.timeIntervalSince(event.start)
+        guard sinceStart >= 0, sinceStart < 60 else { return }
+        guard !LocalMeetings.shared.startedByUser(event) else { return }
+        log("meeting started: «\(event.title)»")
+        onMeetingStarted?(event)
     }
 
     // MARK: - Pointer

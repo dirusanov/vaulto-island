@@ -133,6 +133,16 @@ final class TimerSounds {
         engine.attach(node)
         engine.connect(node, to: engine.mainMixerNode, format: format)
         engine.mainMixerNode.outputVolume = Float(AppSettings.shared.noiseVolume)
+        // Сменилось устройство вывода (наушники, монитор) — движок останавливается сам; поднимаем заново.
+        configObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                log("focus noise: audio device changed, restarting")
+                TimerSounds.shared.stopNoise()
+                TimerSounds.shared.updateNoise()
+            }
+        }
         do {
             try engine.start()
             self.engine = engine
@@ -142,7 +152,11 @@ final class TimerSounds {
         }
     }
 
+    private var configObserver: NSObjectProtocol?
+
     private func stopNoise() {
+        if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
+        configObserver = nil
         guard let engine else { return }
         engine.stop()
         self.engine = nil

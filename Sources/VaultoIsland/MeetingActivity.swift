@@ -146,8 +146,17 @@ enum MeetingWing {
     static let inset: CGFloat = 8
 }
 
+/// Первая минута встречи: кольцо и время светятся и пульсируют, чтобы начало не прошло мимо.
+@MainActor
+func meetingJustStarted(_ activity: MeetingActivity, at now: Date) -> Bool {
+    guard AppSettings.shared.meetingStartGlow else { return false }
+    let since = now.timeIntervalSince(activity.event.start)
+    return since >= 0 && since < 60
+}
+
 struct MeetingLeadingWing: View {
     let activity: MeetingActivity
+    @State private var pulse = false
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -161,17 +170,30 @@ struct MeetingLeadingWing: View {
                             .foregroundStyle(stage == .starting ? .green : tint)
                             .frame(width: 20, height: 20)
                     case .live, .ending:
+                        let fresh = meetingJustStarted(activity, at: context.date)
                         ZStack {
                             Circle().stroke(.white.opacity(0.15), lineWidth: 2.5)
                             Circle()
                                 .trim(from: 0, to: activity.remainingFraction(at: context.date))
-                                .stroke(stage == .ending ? .orange : tint,
+                                .stroke(fresh ? Island.join : (stage == .ending ? .orange : tint),
                                         style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                                 .rotationEffect(.degrees(-90))
-                                .animation(.linear(duration: 1), value: context.date)
+                            if fresh {
+                                // Расходящаяся волна, как у «живого» эфира.
+                                Circle()
+                                    .stroke(Island.join, lineWidth: 1.5)
+                                    .scaleEffect(pulse ? 1.9 : 1)
+                                    .opacity(pulse ? 0 : 0.9)
+                                    .animation(.easeOut(duration: 1.1).repeatForever(autoreverses: false), value: pulse)
+                                Circle()
+                                    .fill(Island.join)
+                                    .frame(width: 5, height: 5)
+                            }
                         }
                         .frame(width: 15, height: 15)
+                        .shadow(color: fresh ? Island.join.opacity(pulse ? 0.9 : 0.3) : .clear, radius: fresh ? 6 : 0)
                         .frame(width: 20, height: 20)
+                        .onAppear { pulse = true }
                     }
                 }
                 Spacer(minLength: 0)
@@ -188,6 +210,7 @@ struct MeetingLeadingWing: View {
 
 struct MeetingTrailingWing: View {
     let activity: MeetingActivity
+    @State private var pulse = false
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -199,13 +222,17 @@ struct MeetingTrailingWing: View {
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
-                    .foregroundStyle(color(stage, remaining: activity.event.end.timeIntervalSince(context.date)))
+                    .foregroundStyle(meetingJustStarted(activity, at: context.date)
+                                     ? Island.join : color(stage, remaining: activity.event.end.timeIntervalSince(context.date)))
+                    .opacity(meetingJustStarted(activity, at: context.date) && pulse ? 0.55 : 1)
+                    .animation(.easeInOut(duration: 0.55).repeatForever(autoreverses: true), value: pulse)
                     .contentTransition(.numericText(countsDown: true))
                     .animation(.snappy, value: activity.label(at: context.date))
             }
             .frame(width: MeetingWing.width - MeetingWing.inset, height: 22)
             .padding(.trailing, MeetingWing.inset)
         }
+        .onAppear { pulse = true }
     }
 
     private func color(_ stage: MeetingActivity.Stage, remaining: TimeInterval) -> Color {

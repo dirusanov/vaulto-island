@@ -250,6 +250,23 @@ private struct CalendarPane: View {
                     .foregroundStyle(.secondary)
             }
 
+            Section {
+                Toggle(L("Показывать остров, когда встреча началась", "Show the island when a meeting starts"), isOn: $settings.meetingStartPeek)
+                Picker(L("На сколько", "For"), selection: $settings.meetingStartPeekSeconds) {
+                    ForEach(AppSettings.meetingStartPeekOptions, id: \.self) { seconds in
+                        Text(L("\(seconds) секунд", "\(seconds) seconds")).tag(seconds)
+                    }
+                }
+                .disabled(!settings.meetingStartPeek)
+                Toggle(L("Первую минуту подсвечивать отсчёт у выреза", "Make the notch glow for the first minute"), isOn: $settings.meetingStartGlow)
+            } header: {
+                Text(L("Начало встречи", "When a meeting starts"))
+            } footer: {
+                Text(L("Остров раскрывается сам: что за встреча и кнопка «Войти». Наведите курсор — останется открытым. Пока вы диктуете, только подпрыгивает.",
+                       "The island opens by itself with the meeting and a Join button. Hover to keep it open. While you dictate, it only bounces."))
+                    .foregroundStyle(.secondary)
+            }
+
             Section(L("Напоминания", "Reminders")) {
                 Toggle(L("Напоминать перед встречей", "Remind me before meetings"), isOn: $reminders.enabled)
                 Picker(L("Как", "How"), selection: $settings.reminderStyle) {
@@ -409,7 +426,7 @@ private struct TimersPane: View {
                 }
                 Picker(L("Когда играть", "Play while"), selection: $settings.noiseScope) {
                     Text(L("Идёт фокус помодоро", "A Pomodoro focus runs")).tag(NoiseScope.focus)
-                    Text(L("Идёт любой таймер или учёт", "Any timer or tracking runs")).tag(NoiseScope.anyTimer)
+                    Text(L("Идёт любой таймер или секундомер", "Any timer or stopwatch runs")).tag(NoiseScope.anyTimer)
                 }
                 .disabled(settings.focusNoise == .off)
                 LabeledContent(L("Громкость", "Volume")) {
@@ -431,20 +448,36 @@ private struct TimersPane: View {
             }
 
             Section {
+                Stepper(value: $settings.goalPomodoros, in: 1...16) {
+                    LabeledContent(L("Цель: помидоров в день", "Goal: pomodoros a day"), value: "\(settings.goalPomodoros)")
+                }
+                Toggle(L("Выходные не прерывают серию", "Weekends don't break the streak"), isOn: $settings.streakSkipsWeekends)
+                ProgressHeatmap()
+                    .padding(.vertical, 4)
+            } header: {
+                Text(L("Прогресс", "Progress"))
+            } footer: {
+                Text(L("Серия — дни подряд хотя бы с одним помидором или 25 минутами работы. Простые таймеры и встречи не считаются.",
+                       "A streak is consecutive days with at least one pomodoro or 25 minutes of work. Plain timers and meetings don't count."))
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
                 LabeledContent(L("Записей", "Entries"), value: "\(log.entries.count)")
                 Button(L("Очистить историю…", "Clear history…"), role: .destructive) { confirmClear = true }
                     .disabled(log.entries.isEmpty)
             } header: {
                 Text(L("История", "History"))
             } footer: {
-                Text(L("Сколько длились таймеры, учёт и встречи вне календаря. Хранится только на этом Mac, \(TimeLog.keepDays) дней.",
-                       "How long your timers, tracking and off-calendar meetings ran. Stays on this Mac for \(TimeLog.keepDays) days."))
+                Text(L("Сколько длились помидоры, задачи на секундомере, таймеры и встречи вне календаря. Хранится только на этом Mac, \(TimeLog.keepDays) дней.",
+                       "How long your pomodoros, stopwatch tasks, timers and off-calendar meetings ran. Stays on this Mac for \(TimeLog.keepDays) days."))
                     .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
         .frame(height: 560)
-        .confirmationDialog(L("Удалить всю историю таймеров?", "Delete all timer history?"), isPresented: $confirmClear) {
+        .confirmationDialog(L("Удалить всю историю таймеров? Пропадут статистика и серия.",
+                              "Delete all timer history? Your stats and streak will be lost."), isPresented: $confirmClear) {
             Button(L("Удалить", "Delete"), role: .destructive) { TimeLog.shared.clear() }
         }
         .onDisappear {

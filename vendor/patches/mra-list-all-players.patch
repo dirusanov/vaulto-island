@@ -1,0 +1,29 @@
+diff --git a/bin/mediaremote-adapter.pl b/bin/mediaremote-adapter.pl
+index a28d185..a0471ec 100755
+--- a/bin/mediaremote-adapter.pl
++++ b/bin/mediaremote-adapter.pl
+@@ -52,6 +52,7 @@ OPTIONS:
+       identifier, even when another application is the now playing
+       application. Prints a list with one dictionary for each matching
+       application, which is empty when no application matches.
++      "*" matches every application (Vaulto Island patch).
+     --now: Adds an "elapsedTimeNow" key with an estimation of the current
+       elapsed playback time. This estimation may be off by up to a second.
+       To determine a more accurate time without polling "get" continuously,
+diff --git a/src/adapter/get.m b/src/adapter/get.m
+index 1b2ddb2..eee0f1b 100644
+--- a/src/adapter/get.m
++++ b/src/adapter/get.m
+@@ -71,7 +71,11 @@ static bool preparePayload(NSMutableDictionary *data) {
+             parentBundleID = [client
+                 performSelector:@selector(parentApplicationBundleIdentifier)];
+         }
+-        if (![clientBundleID isEqualToString:bundleIdentifier] &&
++        // Vaulto Island patch: "*" lists every application, so a caller can
++        // see that another player is still playing while the elected one is
++        // paused (macOS keeps the last paused application elected).
++        if (![bundleIdentifier isEqualToString:@"*"] &&
++            ![clientBundleID isEqualToString:bundleIdentifier] &&
+             ![parentBundleID isEqualToString:bundleIdentifier]) {
+             continue;
+         }

@@ -1201,13 +1201,14 @@ struct PlayerColumn: View {
 
                 Spacer(minLength: 0)
 
-                if media.ignoredCommand {
-                    // Сайт не переключает трек по команде извне — честно говорим и даём выход.
+                if media.source != .elected || media.ignoredCommand {
+                    // Сайт не переключает трек по команде извне, или это не тот плеер, которым
+                    // macOS даёт управлять, — честно говорим и даём выход.
                     Button { MediaSource.reveal(now) } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: "info.circle.fill")
+                            Image(systemName: media.source == .elected ? "info.circle.fill" : "waveform")
                                 .font(.system(size: 11, weight: .semibold))
-                            Text(ignoredText(now))
+                            Text(media.source == .elected ? ignoredText(now) : sourceText(now))
                                 .font(.system(size: 11, weight: .medium))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.85)
@@ -1241,6 +1242,7 @@ struct PlayerColumn: View {
             .padding(12)
             .frame(maxHeight: .infinity, alignment: .top)
             .animation(.easeOut(duration: 0.2), value: media.ignoredCommand)
+            .animation(.easeOut(duration: 0.2), value: media.source)
             .background(
                 ZStack {
                     // Обложка, размытая в фон карточки — плеер окрашен в цвет музыки.
@@ -1354,6 +1356,13 @@ struct PlayerColumn: View {
             || MediaSource.safari.contains(MediaSource.owner(of: now))
         if isBrowser { return L("Сайт не переключает отсюда", "This site ignores skip") }
         return app.map { L("\($0) не переключает отсюда", "\($0) ignores skip") } ?? L("Плеер не переключает отсюда", "The player ignores skip")
+    }
+
+    /// Подпись для трека, который играет не в плеере, выбранном macOS: кнопки откроют источник.
+    private func sourceText(_ now: NowPlaying) -> String {
+        if media.source == .otherTab { return L("Играет в другой вкладке", "Playing in another tab") }
+        return MediaSource.appName(of: now).map { L("Играет в \($0)", "Playing in \($0)") }
+            ?? L("Играет в другом приложении", "Playing in another app")
     }
 
     private func control(_ symbol: String, size: CGFloat, action: @escaping () -> Void) -> some View {

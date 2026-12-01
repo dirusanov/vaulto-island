@@ -25,7 +25,21 @@ struct NowPlaying: Equatable {
 final class MediaService: ObservableObject {
     static let shared = MediaService()
 
+    /// Что показывает остров. Обычно это `elected`, но см. `source`.
     @Published private(set) var nowPlaying: NowPlaying?
+    /// Откуда взят `nowPlaying`. macOS держит «выбранным» последний поставленный на паузу
+    /// плеер, даже если рядом что-то продолжает играть, поэтому остров сверяется со всеми
+    /// медиа-сессиями и с реальным выводом звука (см. `AudioActivity`).
+    enum Source: Equatable {
+        /// Плеер, который выбрала macOS: кнопки управляют им.
+        case elected
+        /// Другое приложение играет, пока выбранный плеер на паузе (Music, QuickTime…).
+        case otherApp
+        /// Соседняя вкладка того же браузера: браузер отдаёт системе одну сессию на всё
+        /// приложение, поэтому трек мы помним с момента, когда он был выбранным.
+        case otherTab
+    }
+    @Published private(set) var source: Source = .elected
     /// `ISLAND_MEDIA_TRACE=1` — журнал каждого сообщения от macOS (для разбора «пропал плеер»).
     static let trace = ProcessInfo.processInfo.environment["ISLAND_MEDIA_TRACE"] != nil
     @Published private(set) var adapterRunning = false
@@ -43,6 +57,21 @@ final class MediaService: ObservableObject {
     private var lastPublish: Date = .distantPast
     private var restarts = 0
 
+    /// Сессия, которую сейчас выбрала macOS (поток адаптера).
+    private var elected: NowPlaying?
+    /// Треки, которые мы видели играющими и ещё не видели на паузе, — кандидаты на
+    /// «играет в другой вкладке».
+    private var heardPlaying: [String: NowPlaying] = [:]
+    /// Другие приложения, которые MediaRemote считает играющими (последний опрос).
+    private var otherPlayers: [NowPlaying] = []
+    /// Скрытые крестиком: не возвращаем их подменой, пока снова не станут выбранными.
+    private var hiddenIDs: Set<String> = []
+    private var probeTimer: Timer?
+    private var lastAudioPIDs: [pid_t] = []
+    private var lastPlayersProbe: Date = .distantPast
+    private var playersProbeRunning = false
+    private var artworkRequested: Set<String> = []
+
     func start() {
         reapStaleAdapters()
         launchStream()
@@ -50,23 +79,23 @@ final class MediaService: ObservableObject {
         livenessTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.checkLiveness() }
         }
+        probeTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.probe() }
+        }
+        probeTimer?.tolerance = 0.5
 
         terminateObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main
         ) { [weak self] note in
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
                   let bundleID = app.bundleIdentifier else { return }
-            Task { @MainActor in
-                guard let current = self?.nowPlaying else { return }
-                if current.bundleID == bundleID || current.parentBundleID == bundleID {
-                    self?.clear(reason: "приложение \(bundleID) закрыто")
-                }
-            }
+            Task { @MainActor in self?.forget(app: bundleID) }
         }
     }
 
     func stop() {
         if let livenessTimer { livenessTimer.invalidate() }
+        probeTimer?.invalidate()
         if let terminateObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(terminateObserver)
         }
@@ -136,7 +165,9 @@ final class MediaService: ObservableObject {
                 guard let self else { return }
                 log("media: адаптер завершился (\(finished.terminationStatus))")
                 self.adapterRunning = false
-                self.clear(reason: "адаптер остановлен")
+                self.elected = nil
+                self.otherPlayers = []
+                self.resolve(reason: "адаптер остановлен")
                 guard self.restarts < 5 else { return }
                 self.restarts += 1
                 try? await Task.sleep(for: .seconds(5))
@@ -175,9 +206,20 @@ final class MediaService: ObservableObject {
     }
 
     // MRMediaRemoteCommand: 2 = togglePlayPause, 4 = nextTrack, 5 = previousTrack
-    func togglePlayPause() { send(2) }
-    func nextTrack() { sendChecked(4) }
-    func previousTrack() { sendChecked(5) }
+    func togglePlayPause() { if !revealInstead() { send(2) } }
+    func nextTrack() { if !revealInstead() { sendChecked(4) } }
+    func previousTrack() { if !revealInstead() { sendChecked(5) } }
+
+    /// Медиакоманды macOS доставляет только выбранному плееру: адресная отправка
+    /// (`MRMediaRemoteSendCommandToPlayer/ToApp`) возвращает успех, но не-выбранное
+    /// приложение её не получает (проверено на QuickTime и Brave, macOS 27). Нажать
+    /// «пауза» на подменённой карточке значило бы снять с паузы чужую вкладку, поэтому
+    /// кнопки открывают источник — пользователь управляет им там.
+    private func revealInstead() -> Bool {
+        guard source != .elected, let now = nowPlaying else { return false }
+        MediaSource.reveal(now)
+        return true
+    }
 
     /// Плеер не отреагировал на «следующий/предыдущий». Так бывает в браузере: команда
     /// доходит, но сайт её молча игнорирует (YouTube на одиночном видео). Карточка
@@ -269,18 +311,16 @@ final class MediaService: ObservableObject {
             return
         }
 
-        if next.id != nowPlaying?.id {
+        if next.id != elected?.id {
             log("media: «\(next.title)» — \(next.artist) [\(next.bundleID) pid=\(next.pid.map(String.init) ?? "?")]")
-            lastElapsedSample = nil
             lastArtworkKey = nil
         }
-        if playing { lastElapsedSample = (elapsed, Date()) }
 
         let artworkText = payload["artworkData"] as? String
         let artworkKey = artworkText.map { "\($0.count)-\($0.prefix(32))-\($0.suffix(32))" }
         let artworkChanged = artworkKey != nil && artworkKey != lastArtworkKey
-        let sameTrack = nowPlaying?.id == next.id
-        let sameState = nowPlaying?.playing == next.playing
+        let sameTrack = elected?.id == next.id
+        let sameState = elected?.playing == next.playing
 
         // Поток присылает полный payload на каждое изменение прогресса (~150 мс).
         // Перерисовывать панель из-за этого незачем: прогресс мы считаем локально
@@ -290,19 +330,26 @@ final class MediaService: ObservableObject {
             return
         }
         lastPublish = Date()
+        // Выбранный плеер встал на паузу или сменился — прежний список сессий мог устареть
+        // (там может числиться играющим то, что уже на паузе), поэтому сразу спрашиваем заново.
+        let refreshNeeded = !playing && (elected?.playing != false || !sameTrack)
+        if refreshNeeded { otherPlayers = [] }
+
+        var updated = next
+        if sameTrack { updated.artwork = elected?.artwork }
+        if updated.artwork == nil { updated.artwork = heardPlaying[next.id]?.artwork }
+        elected = updated
+        remember(updated)
+        // На паузе выбранного решение ждёт свежий список сессий (~30 мс): иначе на экран
+        // на мгновение попадает устаревший кандидат.
+        if !(refreshNeeded && refreshPlayers()) { resolve() }
+        if playing, source == .elected { lastElapsedSample = (elapsed, Date()) }
 
         // Обложка/превью: приходит в base64, декодируем только когда она правда изменилась,
         // и не на главном потоке — иначе видео с частыми обновлениями подвешивает UI.
-        if let artworkText, let artworkKey {
-            let keep = nowPlaying?.artwork
-            nowPlaying = next
-            nowPlaying?.artwork = keep
-            if artworkKey != lastArtworkKey {
-                lastArtworkKey = artworkKey
-                decodeArtwork(artworkText, for: next.id)
-            }
-        } else {
-            nowPlaying = next
+        if let artworkText, let artworkKey, artworkKey != lastArtworkKey {
+            lastArtworkKey = artworkKey
+            decodeArtwork(artworkText, for: next.id)
         }
     }
 
@@ -310,12 +357,183 @@ final class MediaService: ObservableObject {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let data = Data(base64Encoded: base64, options: .ignoreUnknownCharacters),
                   let image = NSImage(data: data) else { return }
+            Task { @MainActor in self?.apply(artwork: image, to: trackID) }
+        }
+    }
+
+    private func apply(artwork image: NSImage, to trackID: String) {
+        var used = false
+        if elected?.id == trackID { elected?.artwork = image; used = true }
+        if heardPlaying[trackID] != nil { heardPlaying[trackID]?.artwork = image; used = true }
+        if let index = otherPlayers.firstIndex(where: { $0.id == trackID }) {
+            otherPlayers[index].artwork = image; used = true
+        }
+        if nowPlaying?.id == trackID { nowPlaying?.artwork = image; used = true }
+        if used { log("media: обложка \(Int(image.size.width))x\(Int(image.size.height))") }
+    }
+
+    // MARK: - Несколько источников сразу
+
+    /// Запомнить состояние выбранного трека: играющий — кандидат на «другую вкладку»,
+    /// поставленный на паузу — точно не играет.
+    private func remember(_ track: NowPlaying) {
+        if track.playing {
+            heardPlaying[track.id] = track
+            hiddenIDs.remove(track.id)
+            if heardPlaying.count > 12,
+               let oldest = heardPlaying.values.min(by: { $0.receivedAt < $1.receivedAt }) {
+                heardPlaying[oldest.id] = nil
+            }
+        } else {
+            heardPlaying[track.id] = nil
+        }
+    }
+
+    private static func owner(_ track: NowPlaying) -> String { track.parentBundleID ?? track.bundleID }
+
+    /// Каждые 2 с, пока выбранный плеер не играет: CoreAudio (дёшево, в процессе) и,
+    /// если звук где-то есть, список всех медиа-сессий через адаптер (отдельный perl, поэтому
+    /// не чаще раза в 10 с, или сразу, когда сменился набор звучащих процессов).
+    private func probe() {
+        guard adapterRunning, elected?.playing != true else {
+            lastAudioPIDs = []
+            if source != .elected { resolve() }
+            return
+        }
+        guard let outputs = AudioActivity.outputs() else { return }
+        let pids = outputs.map(\.pid).sorted()
+        let changed = pids != lastAudioPIDs
+        lastAudioPIDs = pids
+        if outputs.isEmpty {
+            otherPlayers = []
+        } else if changed || Date().timeIntervalSince(lastPlayersProbe) > 10 {
+            refreshPlayers()
+        }
+        resolve(outputs: outputs)
+    }
+
+    /// Запросить все сессии; true — запрос идёт и по готовности вызовет `resolve()`.
+    @discardableResult
+    private func refreshPlayers() -> Bool {
+        if playersProbeRunning { return true }
+        guard let paths = adapterPaths else { return false }
+        playersProbeRunning = true
+        lastPlayersProbe = Date()
+        let script = paths.script, framework = paths.framework
+        DispatchQueue.global(qos: .utility).async {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+            proc.arguments = [script, framework, "get", "--bundle-id=*", "--no-artwork", "--now"]
+            let out = Pipe()
+            proc.standardOutput = out
+            proc.standardError = FileHandle.nullDevice
+            var list: [[String: Any]] = []
+            if (try? proc.run()) != nil {
+                let data = out.fileHandleForReading.readDataToEndOfFile()
+                proc.waitUntilExit()
+                list = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] ?? []
+            }
+            let players: [NowPlaying] = list.compactMap { info in
+                guard info["playing"] as? Bool == true else { return nil }
+                let track = NowPlaying(
+                    title: info["title"] as? String ?? "",
+                    artist: info["artist"] as? String ?? "",
+                    album: info["album"] as? String ?? "",
+                    bundleID: info["bundleIdentifier"] as? String ?? "",
+                    parentBundleID: info["parentApplicationBundleIdentifier"] as? String,
+                    pid: (info["processIdentifier"] as? NSNumber)?.int32Value,
+                    playing: true,
+                    elapsed: info["elapsedTimeNow"] as? Double ?? info["elapsedTime"] as? Double ?? 0,
+                    duration: info["duration"] as? Double ?? 0)
+                return track.title.isEmpty && track.artist.isEmpty ? nil : track
+            }
             Task { @MainActor in
-                guard let self, self.nowPlaying?.id == trackID else { return }
-                self.nowPlaying?.artwork = image
-                log("media: обложка \(Int(image.size.width))x\(Int(image.size.height))")
+                self.playersProbeRunning = false
+                self.otherPlayers = players
+                if Self.trace {
+                    log("media trace: сессии \(players.map { "\(Self.owner($0)) «\($0.title.prefix(20))»" })")
+                }
+                self.resolve()
             }
         }
+        return true
+    }
+
+    /// Обложку не-выбранного плеера берём отдельным запросом, один раз на трек.
+    private func fetchArtwork(for track: NowPlaying) {
+        guard track.artwork == nil, !artworkRequested.contains(track.id), let paths = adapterPaths else { return }
+        artworkRequested.insert(track.id)
+        let script = paths.script, framework = paths.framework, trackID = track.id
+        DispatchQueue.global(qos: .utility).async {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+            proc.arguments = [script, framework, "get", "--bundle-id=\(track.bundleID)"]
+            let out = Pipe()
+            proc.standardOutput = out
+            proc.standardError = FileHandle.nullDevice
+            guard (try? proc.run()) != nil else { return }
+            let data = out.fileHandleForReading.readDataToEndOfFile()
+            proc.waitUntilExit()
+            let list = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] ?? []
+            guard let base64 = list.first(where: { $0["title"] as? String == track.title })?["artworkData"] as? String
+            else { return }
+            Task { @MainActor in self.decodeArtwork(base64, for: trackID) }
+        }
+    }
+
+    /// Выбрать, что показывать:
+    /// 1. выбранный macOS плеер, если он играет;
+    /// 2. иначе — другое приложение, которое MediaRemote считает играющим и которое
+    ///    действительно выводит звук (сессии, «зависшие» в playing, отсекаются CoreAudio);
+    /// 3. иначе — трек, который мы видели играющим и не видели на паузе, если его приложение
+    ///    звучит: так находится соседняя вкладка браузера (браузер отдаёт системе одну сессию
+    ///    на всё приложение, и MediaRemote про вторую вкладку не знает);
+    /// 4. иначе — выбранный плеер как есть (на паузе).
+    private func resolve(outputs given: [AudioActivity.Output]? = nil, reason: String? = nil) {
+        var shown = elected
+        var newSource = Source.elected
+        if elected?.playing != true, let outputs = given ?? AudioActivity.outputs(), !outputs.isEmpty {
+            let electedOwner = elected.map(Self.owner)
+            if let other = otherPlayers.first(where: { player in
+                Self.owner(player) != electedOwner && !hiddenIDs.contains(player.id)
+                    && AudioActivity.isOutputting(outputs, pid: player.pid,
+                                                  bundleIDs: [player.bundleID, player.parentBundleID ?? ""])
+            }) {
+                var track = other
+                // Тот же трек уже на экране — не дёргаем панель новым receivedAt.
+                if nowPlaying?.id == track.id, source == .otherApp, let current = nowPlaying { track = current }
+                if track.artwork == nil { track.artwork = heardPlaying[track.id]?.artwork }
+                shown = track
+                newSource = .otherApp
+                fetchArtwork(for: track)
+            } else if let tab = heardPlaying.values
+                          .filter({ track in
+                              track.id != elected?.id && !hiddenIDs.contains(track.id)
+                                  && AudioActivity.isOutputting(outputs, pid: track.pid,
+                                                                bundleIDs: [track.bundleID, track.parentBundleID ?? ""])
+                          })
+                          .max(by: { $0.receivedAt < $1.receivedAt }) {
+                shown = tab
+                newSource = Self.owner(tab) == electedOwner ? .otherTab : .otherApp
+            }
+        }
+
+        if shown?.id != nowPlaying?.id { lastElapsedSample = nil }
+        if newSource != source || shown?.id != nowPlaying?.id {
+            let what = shown.map { "«\($0.title)» [\(Self.owner($0))]" } ?? "ничего"
+            log("media: показываю \(what), источник \(newSource)\(reason.map { " — \($0)" } ?? "")")
+        }
+        if shown != nowPlaying { nowPlaying = shown }
+        if newSource != source { source = newSource }
+    }
+
+    /// Приложение закрыли — забываем все его сессии.
+    private func forget(app bundleID: String) {
+        let matches = { (track: NowPlaying) in track.bundleID == bundleID || track.parentBundleID == bundleID }
+        heardPlaying = heardPlaying.filter { !matches($0.value) }
+        otherPlayers.removeAll(where: matches)
+        if let current = elected, matches(current) { elected = nil }
+        resolve(reason: "приложение \(bundleID) закрыто")
     }
 
     // MARK: - Liveness: главное, чего не хватает boringNotch
@@ -341,7 +559,11 @@ final class MediaService: ObservableObject {
     private func checkLiveness() {
         if let stale = staleSince {
             if Date().timeIntervalSince(stale) > 4 {
-                clear(reason: "пустой payload дольше 4 с")
+                staleSince = nil
+                if elected != nil {
+                    elected = nil
+                    resolve(reason: "пустой payload дольше 4 с")
+                }
             }
             return
         }
@@ -388,15 +610,23 @@ final class MediaService: ObservableObject {
 
     private func clear(reason: String) {
         // Пустой payload на старте — это норма, а не «плеер закрылся»: писать в лог незачем.
-        guard nowPlaying != nil else {
+        guard let shown = nowPlaying else {
             staleSince = nil
             lastElapsedSample = nil
             return
         }
         log("media: очистка — \(reason)")
-        nowPlaying = nil
         staleSince = nil
         lastElapsedSample = nil
+        if source == .elected {
+            elected = nil
+        } else {
+            // Подменённый трек: больше его не подставляем, пока он снова не станет выбранным.
+            heardPlaying[shown.id] = nil
+            otherPlayers.removeAll { $0.id == shown.id }
+            hiddenIDs.insert(shown.id)
+        }
+        resolve()
     }
 
     /// Ручное скрытие карточки пользователем.
@@ -412,10 +642,11 @@ extension MediaService {
         let mode = ProcessInfo.processInfo.environment["ISLAND_DEMO_MUSIC"]
         let long = mode == "long"
         if mode == "ignored" { showIgnored(seconds: 600) }  // подсказка «не переключает» для снимков
-        nowPlaying = NowPlaying(title: long ? "Glass Harbor (Extended Night Mix) — Live at the Northern Lights Festival, Reykjavík 2026" : "Glass Harbor",
+        elected = NowPlaying(title: long ? "Glass Harbor (Extended Night Mix) — Live at the Northern Lights Festival, Reykjavík 2026" : "Glass Harbor",
                                 artist: "Lumen Drive", album: long ? "Night Ferries: The Complete Sessions, Remastered" : "Night Ferries",
                                 bundleID: mode == "ignored" ? "com.brave.Browser" : "com.apple.Music", playing: true, elapsed: 74, duration: 213,
                                 artwork: Self.demoArtwork())
+        nowPlaying = elected
     }
 
     /// Generated cover: no third-party artwork in public screenshots.

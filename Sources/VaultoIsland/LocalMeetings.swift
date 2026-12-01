@@ -33,10 +33,13 @@ final class LocalMeetings: ObservableObject {
     private let key = "islet.localMeetings"
 
     private init() {
+        // Прямо в хранилище обёртки, минуя didSet: присваивание `items` здесь вызвало бы
+        // publishEvents() → LocalMeetings.shared изнутри его же инициализации — повторный
+        // dispatch_once и падение при каждом запуске, если есть сохранённые встречи (0.13.0–0.13.1).
         if let data = UserDefaults.standard.data(forKey: key),
            let saved = try? JSONDecoder().decode([LocalMeeting].self, from: data) {
             let horizon = Date().addingTimeInterval(-12 * 3600)
-            items = saved.filter { $0.end > horizon }
+            _items = Published(initialValue: saved.filter { $0.end > horizon })
         }
     }
 

@@ -28,9 +28,8 @@ struct GoalRing: View {
             if let label {
                 VStack(spacing: 0) {
                     if met {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: size * 0.24, weight: .bold))
-                            .foregroundStyle(Island.join)
+                        // Цель выполнена — лампочка Vaulto загорается.
+                        BrandBulb(size: size * 0.36, lit: true)
                     }
                     Text(label)
                         .font(.system(size: met ? size * 0.18 : size * 0.26, weight: .semibold, design: .rounded))
@@ -275,7 +274,7 @@ struct ProgressScreen: View {
     private func taskRow(_ task: TaskTotal, top: TimeInterval) -> some View {
         // «Помодоро» — фокусы без задачи; у задачи может быть и помидоры, и секундомер.
         let isFocus = task.key == "focus"
-        let byPomodoro = task.pomodoros > 0
+        let byPomodoro = task.pomodoros > 0 || task.kind == "focus"
         let tint = byPomodoro ? TimerKind.focus.tint : TimerKind.stopwatch.tint
         let title = isFocus ? L("Помодоро", "Pomodoro") : (task.title.isEmpty ? L("Без названия", "Untitled") : task.title)
         let count = byPomodoro ? task.pomodoros : task.sessions

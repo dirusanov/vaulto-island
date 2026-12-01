@@ -355,6 +355,9 @@ struct IslandHeader: View {
 
             HStack(spacing: 8) {
                 BatteryBadge()
+                // Тихий знак Vaulto рядом с настройками.
+                BrandBulb(size: 14, color: Island.tertiary.opacity(0.8))
+                    .help("Vaulto Island")
                 Button { SettingsWindowController.shared.show() } label: {
                     Image(systemName: "gearshape.fill")
                         .font(.system(size: 12, weight: .semibold))
@@ -379,7 +382,7 @@ struct IslandHeader: View {
         let tabsWidth = tabs.count > 1 ? CGFloat(tabs.count) * Self.tabWidth + 4 : 0
         let stats = SystemStats.shared
         let battery = !BatteryBadge.demo && (stats.batteryCharging || (stats.batteryPercent > 0 && stats.batteryPercent <= 20))
-        let settingsWidth: CGFloat = 26 + (battery ? 8 + 58 : 0)
+        let settingsWidth: CGFloat = 26 + 8 + 14 + (battery ? 8 + 58 : 0)
         return max(tabsWidth, settingsWidth) + 4
     }
 }

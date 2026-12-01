@@ -1,7 +1,8 @@
-// Draws the Vaulto Island app icon: the Vaulto brand glyph (light bulb with a bolt, the same
-// artwork as Vaulto Note — Resources/brand-glyph.png) in white on a dark tile with a notch at
-// the top edge. Same tile geometry as Vaulto Note (824/1024 rounded square, soft shadow), dark
-// because the island is black: the family glyph, and at a glance "the notch one".
+// Draws the Vaulto Island app icon: a Dynamic Island (black capsule) on the Vaulto blue tile,
+// showing a "live activity" — the Vaulto brand bulb with the bolt (Resources/brand-glyph.png,
+// the same artwork as Vaulto Note) on the left and a green countdown ring on the right.
+// The island is the main shape, so it never reads as Vaulto Note (white tile, big bulb) and
+// the bulb alone never reads as a brightness control. Tile geometry matches Vaulto Note.
 //
 //   swift Resources/make-icon.swift Resources/brand-glyph.png <out.iconset>
 //   iconutil -c icns <out.iconset> -o Resources/VaultoIsland.icns
@@ -47,31 +48,59 @@ func draw(_ px: Int) -> Data {
     NSGraphicsContext.current?.imageInterpolation = .high
     let k = s / 1024
 
+    // Tile: Vaulto blue.
     let tile = NSRect(x: 100 * k, y: 100 * k, width: s - 200 * k, height: s - 200 * k)
     let tilePath = NSBezierPath(roundedRect: tile, xRadius: tile.width * 0.2237, yRadius: tile.width * 0.2237)
+    let blueTop = NSColor(red: 0.16, green: 0.52, blue: 1.0, alpha: 1)
+    let blueBottom = NSColor(red: 0.0, green: 0.30, blue: 0.86, alpha: 1)
     let shadow = NSShadow()
     shadow.shadowColor = NSColor.black.withAlphaComponent(0.28)
     shadow.shadowBlurRadius = 24 * k
     shadow.shadowOffset = NSSize(width: 0, height: -10 * k)
     NSGraphicsContext.saveGraphicsState()
     shadow.set()
-    NSColor.black.setFill()
+    blueTop.setFill()
     tilePath.fill()
     NSGraphicsContext.restoreGraphicsState()
-    NSGradient(starting: NSColor(white: 0.17, alpha: 1), ending: NSColor(white: 0.03, alpha: 1))?.draw(in: tilePath, angle: -90)
+    NSGradient(starting: blueTop, ending: blueBottom)?.draw(in: tilePath, angle: -90)
 
     NSGraphicsContext.saveGraphicsState()
     tilePath.addClip()
-    // The notch: a pure-black island hanging from the top edge.
-    let notch = NSRect(x: tile.midX - 120 * k, y: tile.maxY - 70 * k, width: 240 * k, height: 110 * k)
+    // The island.
+    let height = 250 * k, width = 660 * k
+    let pill = NSRect(x: tile.midX - width / 2, y: tile.midY - height / 2, width: width, height: height)
+    let pillShadow = NSShadow()
+    pillShadow.shadowColor = NSColor.black.withAlphaComponent(0.35)
+    pillShadow.shadowBlurRadius = 30 * k
+    pillShadow.shadowOffset = NSSize(width: 0, height: -12 * k)
+    NSGraphicsContext.saveGraphicsState()
+    pillShadow.set()
     NSColor.black.setFill()
-    NSBezierPath(roundedRect: notch, xRadius: 55 * k, yRadius: 55 * k).fill()
-    // The brand glyph (its PNG has generous padding), nudged down to balance the notch.
-    whiteGlyph.draw(in: tile.insetBy(dx: -40 * k, dy: -40 * k).offsetBy(dx: 0, dy: -30 * k),
+    NSBezierPath(roundedRect: pill, xRadius: height / 2, yRadius: height / 2).fill()
+    NSGraphicsContext.restoreGraphicsState()
+    // Left: the brand bulb (its PNG has padding; the bulb is ~53% of the canvas height).
+    let bulbBox = NSRect(x: pill.minX + height * 0.30, y: pill.minY + height * 0.10, width: height * 0.7, height: height * 0.8)
+    let side = bulbBox.height / 0.53
+    whiteGlyph.draw(in: NSRect(x: bulbBox.midX - side / 2, y: bulbBox.midY - side / 2, width: side, height: side),
                     from: .zero, operation: .sourceOver, fraction: 1)
+    // Right: a green countdown ring, like the meeting wing.
+    let ringD = height * 0.5
+    let ring = NSRect(x: pill.maxX - height * 0.32 - ringD, y: pill.midY - ringD / 2, width: ringD, height: ringD)
+    let line = height * 0.09
+    let track = NSBezierPath(ovalIn: ring.insetBy(dx: line / 2, dy: line / 2))
+    track.lineWidth = line
+    NSColor.white.withAlphaComponent(0.18).setStroke()
+    track.stroke()
+    let arc = NSBezierPath()
+    arc.appendArc(withCenter: NSPoint(x: ring.midX, y: ring.midY), radius: ring.width / 2 - line / 2,
+                  startAngle: 90, endAngle: -160, clockwise: true)
+    arc.lineWidth = line
+    arc.lineCapStyle = .round
+    NSColor(red: 0.19, green: 0.80, blue: 0.40, alpha: 1).setStroke()
+    arc.stroke()
     NSGraphicsContext.restoreGraphicsState()
 
-    NSColor.white.withAlphaComponent(0.10).setStroke()
+    NSColor.black.withAlphaComponent(0.10).setStroke()
     tilePath.lineWidth = max(1, 2 * k)
     tilePath.stroke()
 

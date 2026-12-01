@@ -47,7 +47,10 @@ final class CalendarService: ObservableObject {
     static let shared = CalendarService()
 
     @Published private(set) var authorization: EKAuthorizationStatus = EKEventStore.authorizationStatus(for: .event)
+    /// События календарей и встречи вне календаря (LocalMeetings), по времени.
     @Published private(set) var events: [AgendaEvent] = []
+    /// Только то, что пришло из календарей macOS.
+    private var fetched: [AgendaEvent] = []
     @Published private(set) var calendarNames: [String] = []
     /// Все календари macOS (для настроек), включая скрытые.
     @Published private(set) var calendars: [CalendarInfo] = []
@@ -109,6 +112,7 @@ final class CalendarService: ObservableObject {
 
     func refresh(force: Bool = false) async {
         guard authorization == .fullAccess else {
+            publishEvents()
             statusLine = authorization == .denied
                 ? L("нет доступа: Системные настройки → Конфиденциальность → Календари",
                     "no access: System Settings → Privacy → Calendars")
@@ -126,7 +130,8 @@ final class CalendarService: ObservableObject {
         let calendars = all.filter { !hidden.contains($0.calendarIdentifier) }
         calendarNames = calendars.map { "\($0.title)" }.sorted()
         guard !calendars.isEmpty else {
-            events = []
+            fetched = []
+            publishEvents()
             statusLine = L("все календари скрыты в настройках", "all calendars are hidden in Settings")
             return
         }
@@ -173,10 +178,8 @@ final class CalendarService: ObservableObject {
         }
         .sorted { ($0.start, $0.title) < ($1.start, $1.title) }
 
-        events = mapped
-        if let fake = Self.fakeMeetingEvent {
-            events = (events + [fake]).sorted { ($0.start, $0.title) < ($1.start, $1.title) }
-        }
+        fetched = mapped
+        publishEvents()
         if ProcessInfo.processInfo.environment["ISLAND_DUMP_EVENTS"] != nil {
             for event in mapped where !event.links.isEmpty {
                 log("event «\(event.title)» \(event.start) meeting=\(event.meetingURL?.absoluteString ?? "—") links=\(event.links.map(\.absoluteString))")
@@ -191,6 +194,13 @@ final class CalendarService: ObservableObject {
             : L("\(mapped.count) событий", "\(mapped.count) events")
         log("calendar refresh: \(mapped.count) events from \(calendarNames.count) calendars")
         checkReminders()
+    }
+
+    /// Собрать ленту: календари + встречи вне календаря (+ тестовая встреча).
+    func publishEvents() {
+        var all = fetched + LocalMeetings.shared.agendaEvents
+        if let fake = Self.fakeMeetingEvent { all.append(fake) }
+        events = all.sorted { ($0.start, $0.title) < ($1.start, $1.title) }
     }
 
     // MARK: - Reminders
@@ -308,7 +318,7 @@ final class CalendarService: ObservableObject {
 
     /// Есть ли что показать про сегодня. Без доступа к календарю — да: нужна подсказка про доступ.
     var hasAgendaToday: Bool {
-        guard authorization == .fullAccess else { return true }
+        guard authorization == .fullAccess || !LocalMeetings.shared.today.isEmpty else { return true }
         if let next = nextEvent, Calendar.current.isDateInToday(next.start) || next.start <= Date() { return true }
         return !hiddenActive.isEmpty || !allDayToday.isEmpty
     }
@@ -321,6 +331,7 @@ final class CalendarService: ObservableObject {
     /// висит ~6 с на главном потоке и падает с -600, и весь остров на это время замерзает.
     /// Схему `ical://ekevent/<id>?method=show&options=more` Календарь понимает сам (так делает MeetingBar).
     func openInCalendar(_ event: AgendaEvent) {
+        guard !LocalMeetings.isLocal(event) else { return }
         if event.recurring {
             showDayInCalendar(event.start)
             return
@@ -475,20 +486,21 @@ extension CalendarService {
         let later = max(heroStart.addingTimeInterval(45 * 60), now.addingTimeInterval(40 * 60))
         if scenario == "empty" {
             func dayAt(_ d: Int, _ h: Int, _ m: Int) -> Date { cal.date(byAdding: .day, value: d, to: todayAt(h, m))! }
-            events = [
+            fetched = [
                 event("t1", L("Стендап", "Stand-up"), dayAt(1, 10, 0), 15, indigo, links: [meet]),
                 event("t2", L("Обед с Аней", "Lunch with Alex"), dayAt(1, 13, 30), 60, orange),
                 event("t3", L("Ревью дизайна", "Design review"), dayAt(2, 11, 0), 45, indigo, links: [zoom]),
                 event("t4", L("1:1 с Марией", "1:1 with Maria"), dayAt(2, 16, 0), 30, teal, links: [meet]),
                 event("t5", L("День рождения мамы", "Mom's birthday"), cal.startOfDay(for: dayAt(3, 0, 0)), 24 * 60, pink, allDay: true),
                 event("t6", L("Планирование спринта", "Sprint planning"), dayAt(3, 10, 0), 60, indigo, links: [zoom]),
-            ].sorted { ($0.start, $0.title) < ($1.start, $1.title) }
+            ]
+            publishEvents()
             calendarNames = ["Work"]
             authorization = .fullAccess
             tick = now
             return
         }
-        events = [
+        fetched = [
             event("hero", L("Дизайн-ревью: онбординг", "Design review: onboarding"), heroStart, 45, indigo,
                   links: [meet, zoom], notes: L("Финальные макеты и тексты первого запуска.",
                                                 "Final mockups and first-run copy.")),
@@ -497,7 +509,8 @@ extension CalendarService {
             event("e4", L("Планирование спринта", "Sprint planning"), later.addingTimeInterval(165 * 60), 60, indigo, links: [zoom]),
             event("ad", L("Релиз 1.0", "Release day"), cal.startOfDay(for: now), 24 * 60, pink, allDay: true),
             event("t1", L("Стендап", "Stand-up"), cal.date(byAdding: .day, value: 1, to: todayAt(10, 0))!, 15, indigo, links: [meet]),
-        ].sorted { ($0.start, $0.title) < ($1.start, $1.title) }
+        ]
+        publishEvents()
         calendarNames = ["Personal", "Work"]
         authorization = .fullAccess
         statusLine = ""

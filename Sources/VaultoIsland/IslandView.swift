@@ -170,11 +170,12 @@ struct PressableStyle: ButtonStyle {
 // MARK: - Expanded content
 
 enum IslandTab: String, CaseIterable {
-    case calendar, system, mirror
+    case calendar, timers, system, mirror
 
     var symbol: String {
         switch self {
         case .calendar: return "calendar"
+        case .timers: return "timer"
         case .system: return "gauge.with.dots.needle.33percent"
         case .mirror: return "camera.fill"
         }
@@ -200,6 +201,7 @@ struct IslandExpandedView: View {
     @ObservedObject private var nav = IslandNav.shared
     @ObservedObject private var dictation = DictationService.shared
     @ObservedObject private var calendar = CalendarService.shared
+    @ObservedObject private var timers = TimerService.shared
 
     private var showsPlayer: Bool { settings.mediaPlayer && media.nowPlaying != nil }
 
@@ -208,6 +210,7 @@ struct IslandExpandedView: View {
 
     private var availableTabs: [IslandTab] {
         var tabs: [IslandTab] = [.calendar]
+        if settings.timersTab { tabs.append(.timers) }
         if settings.systemTab { tabs.append(.system) }
         if settings.mirrorTab { tabs.append(.mirror) }
         return tabs
@@ -234,6 +237,16 @@ struct IslandExpandedView: View {
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
+            if let alert = timers.alert {
+                TimerAlertBanner(alert: alert)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+
+            if tab != .timers, settings.timersTab, let active = timers.primary {
+                ActiveTimerStrip(timer: active)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+
             HStack(alignment: .top, spacing: Island.columnGap) {
                 if playerOnly {
                     // idealWidth обязателен: остров меряется по «идеальной» ширине (fixedSize),
@@ -252,6 +265,7 @@ struct IslandExpandedView: View {
                 Group {
                     switch tab {
                     case .calendar: CalendarTabView()
+                    case .timers: TimersTabView()
                     case .system: SystemTabView()
                     case .mirror: MirrorTabView(height: showsPlayer ? 151 : 205)
                     }
@@ -279,6 +293,8 @@ struct IslandExpandedView: View {
         .onDisappear {
             // Камера не должна включаться сама при следующем наведении.
             if nav.tab == .mirror { nav.tab = .calendar }
+            // Форму не трогаем: пока она открыта, остров закреплён и закрывается только через неё.
+            if TimerNav.shared.screen == .today { TimerNav.shared.screen = .main }
         }
     }
 }
@@ -544,7 +560,7 @@ struct CalendarTabView: View {
                 withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) { showAgenda = false }
             }
             .transition(.opacity)
-        } else if calendar.authorization != .fullAccess {
+        } else if calendar.authorization != .fullAccess && calendar.events.isEmpty {
             CalendarAccessView()
         } else {
             VStack(alignment: .leading, spacing: 8) {
@@ -715,7 +731,11 @@ struct HeroEventCard: View {
                 CloseButton(help: running ? L("Встреча завершилась — убрать", "Meeting ended — hide it")
                                           : L("Скрыть эту встречу", "Hide this meeting")) {
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
-                        DismissedMeetings.shared.dismiss(event)
+                        if LocalMeetings.isLocal(event) {
+                            LocalMeetings.shared.finish(event)
+                        } else {
+                            DismissedMeetings.shared.dismiss(event)
+                        }
                     }
                 }
                 .padding(5)
@@ -1068,6 +1088,9 @@ struct EventDetailView: View {
     private func actionRow(meetings: Int, extraLinks: Int, iconCalendar: Bool = false) -> some View {
         HStack(spacing: 6) {
             MeetingButtons(event: event, limit: meetings)
+            if LocalMeetings.isLocal(event) {
+                localActions(iconOnly: iconCalendar)
+            } else {
             Button { CalendarService.shared.openInCalendar(event) } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "calendar").font(.system(size: 10, weight: .semibold))
@@ -1082,6 +1105,7 @@ struct EventDetailView: View {
                 .fixedSize()
             }
             .buttonStyle(PressableStyle())
+            }
             ForEach(Array(event.links.filter { !MeetingLinks.isMeeting($0) }.prefix(extraLinks)), id: \.absoluteString) { url in
                 Button { NSWorkspace.shared.open(url) } label: {
                     HStack(spacing: 3) {
@@ -1098,6 +1122,32 @@ struct EventDetailView: View {
             }
             Spacer(minLength: 0)
         }
+    }
+
+    /// Встреча вне календаря: продлить, закончить, удалить.
+    @ViewBuilder
+    private func localActions(iconOnly: Bool) -> some View {
+        let running = event.start <= Date() && event.end > Date()
+        if running {
+            Pill("+15 " + L("мин", "min")) { LocalMeetings.shared.extend(event, minutes: 15) }
+        }
+        Button {
+            if running { LocalMeetings.shared.finish(event) } else { LocalMeetings.shared.remove(event) }
+            onClose()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: running ? "checkmark" : "trash").font(.system(size: 10, weight: .semibold))
+                if !iconOnly {
+                    Text(running ? L("Закончилась", "It's over") : L("Удалить", "Delete")).font(.system(size: 12, weight: .semibold))
+                }
+            }
+            .padding(.horizontal, iconOnly ? 8 : 11)
+            .frame(minWidth: 26)
+            .frame(height: 26)
+            .background(Capsule().fill(Island.fillStrong))
+            .fixedSize()
+        }
+        .buttonStyle(PressableStyle())
     }
 
     private var timeLine: String {

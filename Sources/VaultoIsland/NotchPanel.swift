@@ -30,7 +30,10 @@ final class IslandPanel: NSPanel {
         ignoresMouseEvents = true
     }
 
-    override var canBecomeKey: Bool { false }
+    /// Клавиатура нужна только форме таймера/встречи. Панель не активирует приложение,
+    /// поэтому окно, в котором вы работали, остаётся активным.
+    var acceptsKeyboard = false
+    override var canBecomeKey: Bool { acceptsKeyboard }
     override var canBecomeMain: Bool { false }
 }
 
@@ -84,6 +87,8 @@ final class IslandState: ObservableObject {
     @Published var meeting: MeetingActivity?
     /// Диктовка из Vaulto Note — важнее всего: человек говорит прямо сейчас.
     @Published var dictation: DictationActivity?
+    /// Таймер в крыльях: важнее музыки; встреча из календаря важнее таймера, но не звонящего.
+    @Published var timer: TimerWing?
     /// Меняется при смене стадии встречи — остров коротко «подпрыгивает».
     @Published var bump = 0
 
@@ -105,7 +110,7 @@ final class IslandState: ObservableObject {
         let wings: CGFloat
         if dictation != nil {
             wings = DictationWing.width * 2
-        } else if meeting != nil {
+        } else if meeting != nil || timer != nil {
             wings = MeetingWing.width * 2
         } else if playing {
             wings = (IslandWing.width + IslandWing.inset) * 2
@@ -113,6 +118,12 @@ final class IslandState: ObservableObject {
             wings = 0
         }
         return CGSize(width: notchSize.width + wings, height: notchSize.height)
+    }
+
+    /// Таймер показываем, если нет встречи из календаря — или если он звонит.
+    var timerInWings: TimerWing? {
+        guard let timer else { return nil }
+        return timer.alerting || meeting == nil ? timer : nil
     }
 
     func setExpanded(_ value: Bool) {
@@ -178,6 +189,9 @@ struct IslandRootView: View {
                     if let dictation = state.dictation {
                         DictationLeadingWing(activity: dictation)
                             .transition(.opacity.combined(with: .scale(scale: 0.6)))
+                    } else if let timer = state.timerInWings {
+                        TimerLeadingWing(wing: timer)
+                            .transition(.opacity.combined(with: .scale(scale: 0.6)))
                     } else if let meeting = state.meeting {
                         MeetingLeadingWing(activity: meeting)
                             .transition(.opacity.combined(with: .scale(scale: 0.6)))
@@ -187,6 +201,9 @@ struct IslandRootView: View {
                     Color.clear.frame(width: state.notchSize.width, height: state.notchSize.height)
                     if let dictation = state.dictation {
                         DictationTrailingWing(activity: dictation)
+                            .transition(.opacity.combined(with: .scale(scale: 0.6)))
+                    } else if let timer = state.timerInWings {
+                        TimerTrailingWing(wing: timer)
                             .transition(.opacity.combined(with: .scale(scale: 0.6)))
                     } else if let meeting = state.meeting {
                         MeetingTrailingWing(activity: meeting)
@@ -289,6 +306,23 @@ final class IslandWindowController {
             .sink { [weak self] _ in self?.refreshMeeting() }
             .store(in: &cancellables)
 
+        // Таймеры: крылья обновляются сразу после нажатия, а не на следующем тике.
+        TimerService.shared.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.refreshTimer() }
+            .store(in: &cancellables)
+        AppSettings.shared.$timerWings
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.refreshTimer() }
+            .store(in: &cancellables)
+        // Открыта форма — остров не закрывается от ухода курсора и принимает клавиатуру.
+        TimerNav.shared.$screen
+            .map { if case .composer = $0 { return true } else { return false } }
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] composing in self?.setComposing(composing) }
+            .store(in: &cancellables)
+
         DictationService.shared.$activity
             .removeDuplicates()
             .receive(on: RunLoop.main)
@@ -320,6 +354,10 @@ final class IslandWindowController {
             MainActor.assumeIsolated { self?.evaluatePointer() }
             return event
         }) { monitors.append(local) }
+        // Клик мимо острова, пока открыта форма, — закрыть её (как Esc).
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
+            MainActor.assumeIsolated { self?.clickedOutside() }
+        }) { monitors.append(m) }
         if IslandState.traceRect {
             let clicks: NSEvent.EventTypeMask = [.leftMouseDown]
             if let m = NSEvent.addGlobalMonitorForEvents(matching: clicks, handler: { [weak self] _ in
@@ -409,6 +447,61 @@ final class IslandWindowController {
         }
     }
 
+    // MARK: - Timers
+
+    private var timerAlertID: UUID?
+
+    private func refreshTimer() {
+        let wing = TimerService.shared.wing
+        guard wing != state.timer else { return }
+        let wasAlerting = state.timer?.alerting ?? false
+        let appeared = state.timer == nil && wing != nil
+        withAnimation(.spring(response: 0.45, dampingFraction: 0.8)) { state.timer = wing }
+        if !state.expanded, appeared || (wing?.alerting == true && !wasAlerting) { state.bump += 1 }
+    }
+
+    /// Время вышло: звук уже играет (TimerService), остров подпрыгивает или показывается.
+    func timerFinished(_ alert: TimerAlert) {
+        guard timerAlertID != alert.id else { return }
+        timerAlertID = alert.id
+        if AppSettings.shared.haptics {
+            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+        }
+        if AppSettings.shared.timerPeek, !alert.nextStarted {
+            peek(seconds: 5)
+        } else {
+            nudge()
+        }
+    }
+
+    private var previousApp: NSRunningApplication?
+
+    private func setComposing(_ composing: Bool) {
+        pinned = composing
+        panel.acceptsKeyboard = composing && ProcessInfo.processInfo.environment["ISLAND_SNAPSHOT"] == nil
+        if composing {
+            previousApp = NSWorkspace.shared.frontmostApplication
+            if !state.expanded { state.setExpanded(true) }
+            // Снимки в фоне не должны забирать клавиатуру у того, кто сейчас печатает.
+            if ProcessInfo.processInfo.environment["ISLAND_SNAPSHOT"] == nil { panel.makeKey() }
+        } else {
+            // Вернуть клавиатуру окну, в котором работали до формы: панель перестаёт быть
+            // ключевой, когда её на миг убирают с экрана, и ключ уходит активному приложению.
+            if panel.isKeyWindow {
+                panel.orderOut(nil)
+                panel.orderFrontRegardless()
+                if let app = previousApp, app != NSRunningApplication.current { app.activate() }
+            }
+            previousApp = nil
+        }
+    }
+
+    private func clickedOutside() {
+        guard TimerNav.shared.composing else { return }
+        guard !islandScreenRect.insetBy(dx: -12, dy: -14).contains(NSEvent.mouseLocation) else { return }
+        TimerNav.shared.show(.main)
+    }
+
     // MARK: - Pointer
 
     /// Прямоугольник острова в экранных координатах.
@@ -437,6 +530,8 @@ final class IslandWindowController {
         panel.ignoresMouseEvents = !inside
 
         if inside {
+            // Навели на звонящий таймер — услышали, хватит звонить.
+            if TimerSounds.shared.isRinging { TimerSounds.shared.stopRinging() }
             closeTask?.cancel(); closeTask = nil
             // Навели на показанный остров — дальше он живёт по обычным правилам наведения.
             peekTask?.cancel(); peekTask = nil

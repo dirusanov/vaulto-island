@@ -46,6 +46,10 @@ final class IslandController {
         CalendarService.shared.onReminder = { [weak self] event, lead in
             self?.presentReminder(event: event, lead: lead)
         }
+        TimerService.shared.onFinish = { [weak self] alert in
+            self?.window.timerFinished(alert)
+        }
+        TimerService.shared.start()
 
         holdOpen = ProcessInfo.processInfo.environment["ISLAND_HOLD_OPEN"] != nil
         guard let screen = IslandWindowController.preferredScreen() else { return }
@@ -55,6 +59,7 @@ final class IslandController {
     func stop() {
         liveSnapshotTimer?.invalidate()
         reminderTask?.cancel()
+        TimerService.shared.stop()
         MediaService.shared.stop()
         window.stop()
     }
@@ -67,6 +72,9 @@ final class IslandController {
         ReminderCenter.shared.pending = MeetingReminder(
             id: "\(event.id)@\(lead)", event: event, lead: lead
         )
+        if AppSettings.shared.reminderSound != TimerSounds.silent {
+            TimerSounds.shared.play(AppSettings.shared.reminderSound)
+        }
         switch AppSettings.shared.reminderStyle {
         case .bump:
             window.nudge()

@@ -49,6 +49,46 @@ final class AppSettings: ObservableObject {
     @Published var systemTab: Bool { didSet { save(systemTab, "systemTab") } }
     @Published var mirrorTab: Bool { didSet { save(mirrorTab, "mirrorTab") } }
 
+    // Таймеры и помодоро.
+    @Published var timersTab: Bool { didSet { save(timersTab, "timersTab") } }
+    @Published var timerWings: Bool { didSet { save(timerWings, "timerWings") } }
+    /// Когда время вышло — показать остров на несколько секунд (иначе только «подпрыгнуть»).
+    @Published var timerPeek: Bool { didSet { save(timerPeek, "timerPeek") } }
+    @Published var pomodoroFocus: Int { didSet { save(pomodoroFocus, "pomodoroFocus") } }
+    @Published var pomodoroShortBreak: Int { didSet { save(pomodoroShortBreak, "pomodoroShortBreak") } }
+    @Published var pomodoroLongBreak: Int { didSet { save(pomodoroLongBreak, "pomodoroLongBreak") } }
+    /// Фокусов до длинного перерыва.
+    @Published var pomodoroRounds: Int { didSet { save(pomodoroRounds, "pomodoroRounds") } }
+    @Published var pomodoroAutoBreak: Bool { didSet { save(pomodoroAutoBreak, "pomodoroAutoBreak") } }
+    @Published var pomodoroAutoFocus: Bool { didSet { save(pomodoroAutoFocus, "pomodoroAutoFocus") } }
+    /// Имя системного звука или "none".
+    @Published var timerSound: String { didSet { save(timerSound, "timerSound") } }
+    @Published var timerVolume: Double { didSet { save(timerVolume, "timerVolume") } }
+    /// Повторять сигнал, пока не отреагируешь.
+    @Published var timerRepeat: Bool { didSet { save(timerRepeat, "timerRepeat") } }
+    @Published var focusNoise: FocusNoise {
+        didSet {
+            save(focusNoise.rawValue, "focusNoise")
+            TimerSounds.shared.updateNoise()
+        }
+    }
+    @Published var noiseScope: NoiseScope {
+        didSet {
+            save(noiseScope.rawValue, "noiseScope")
+            TimerSounds.shared.updateNoise()
+        }
+    }
+    /// Тихий сигнал за N минут до конца таймера (0 — выключено).
+    @Published var timerWarning: Int { didSet { save(timerWarning, "timerWarning") } }
+    /// Звук напоминания о встрече ("none" — без звука).
+    @Published var reminderSound: String { didSet { save(reminderSound, "reminderSound") } }
+    @Published var noiseVolume: Double {
+        didSet {
+            save(noiseVolume, "noiseVolume")
+            TimerSounds.shared.updateNoise()
+        }
+    }
+
     static let meetingLeadOptions = [5, 10, 15, 30]
 
     private init() {
@@ -69,6 +109,23 @@ final class AppSettings: ObservableObject {
         dictationWings = get("dictationWings", true)
         systemTab = get("systemTab", true)
         mirrorTab = get("mirrorTab", true)
+        timersTab = get("timersTab", true)
+        timerWings = get("timerWings", true)
+        timerPeek = get("timerPeek", true)
+        pomodoroFocus = get("pomodoroFocus", 25)
+        pomodoroShortBreak = get("pomodoroShortBreak", 5)
+        pomodoroLongBreak = get("pomodoroLongBreak", 15)
+        pomodoroRounds = get("pomodoroRounds", 4)
+        pomodoroAutoBreak = get("pomodoroAutoBreak", true)
+        pomodoroAutoFocus = get("pomodoroAutoFocus", false)
+        timerSound = get("timerSound", "Glass")
+        timerVolume = get("timerVolume", 0.8)
+        timerRepeat = get("timerRepeat", true)
+        focusNoise = FocusNoise(rawValue: get("focusNoise", "off")) ?? .off
+        noiseVolume = get("noiseVolume", 0.35)
+        noiseScope = NoiseScope(rawValue: get("noiseScope", "focus")) ?? .focus
+        timerWarning = get("timerWarning", 0)
+        reminderSound = get("reminderSound", "none")
     }
 
     /// Earlier builds were "Islet" (`local.islet`) and "Vaulto Islet" (`com.vaulto.islet`);

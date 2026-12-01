@@ -15,13 +15,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let lastTabKey = "islet.settings.lastTab"
 
     enum Pane: Int, CaseIterable {
-        case general, island, calendar, media, dictation, about
+        case general, island, calendar, timers, media, dictation, about
 
         @MainActor var title: String {
             switch self {
             case .general: return L("Основные", "General")
             case .island: return L("Остров", "Island")
             case .calendar: return L("Календарь", "Calendar")
+            case .timers: return L("Таймеры", "Timers")
             case .media: return L("Музыка", "Media")
             case .dictation: return L("Диктовка", "Dictation")
             case .about: return L("О программе", "About")
@@ -33,6 +34,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             case .general: return "gearshape"
             case .island: return "capsule.portrait.tophalf.filled"
             case .calendar: return "calendar"
+            case .timers: return "timer"
             case .media: return "music.note"
             case .dictation: return "waveform"
             case .about: return "info.circle"
@@ -44,6 +46,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             case .general: return AnyView(GeneralPane())
             case .island: return AnyView(IslandPane())
             case .calendar: return AnyView(CalendarPane())
+            case .timers: return AnyView(TimersPane())
             case .media: return AnyView(MediaPane())
             case .dictation: return AnyView(DictationPane())
             case .about: return AnyView(AboutPane())
@@ -255,6 +258,17 @@ private struct CalendarPane: View {
                 }
                 .disabled(!reminders.enabled)
                 HStack {
+                    Picker(L("Звук", "Sound"), selection: $settings.reminderSound) {
+                        Text(L("Без звука", "None")).tag(TimerSounds.silent)
+                        Divider()
+                        ForEach(TimerSounds.systemSounds, id: \.self) { name in
+                            Text(name).tag(name)
+                        }
+                    }
+                    .onChange(of: settings.reminderSound) { _, name in TimerSounds.shared.play(name) }
+                }
+                .disabled(!reminders.enabled)
+                HStack {
                     Text(L("Когда", "When"))
                     Spacer()
                     ForEach(ReminderSettings.allLeads, id: \.self) { lead in
@@ -309,6 +323,134 @@ private struct CalendarPane: View {
     private var groupedSources: [String] {
         var seen = Set<String>()
         return calendar.calendars.map(\.source).filter { seen.insert($0).inserted }
+    }
+}
+
+private struct TimersPane: View {
+    @EnvironmentObject private var settings: AppSettings
+    @ObservedObject private var log = TimeLog.shared
+    @State private var previewingNoise = TimerSounds.shared.previewingNoise
+    @State private var confirmClear = false
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle(L("Вкладка «Таймеры» в острове", "Timers tab in the island"), isOn: $settings.timersTab)
+                Toggle(L("Отсчёт у выреза", "Countdown next to the notch"), isOn: $settings.timerWings)
+                Toggle(L("Показать остров, когда время вышло", "Show the island when time is up"), isOn: $settings.timerPeek)
+            } footer: {
+                Text(L("Встреча из календаря у выреза важнее таймера, но закончившийся таймер покажется поверх неё.",
+                       "A calendar meeting takes the notch over a timer, but a finished timer still shows on top."))
+                    .foregroundStyle(.secondary)
+            }
+
+            Section(L("Помодоро", "Pomodoro")) {
+                Stepper(value: $settings.pomodoroFocus, in: 5...120, step: 5) {
+                    LabeledContent(L("Фокус", "Focus"), value: Fmt.duration(settings.pomodoroFocus))
+                }
+                Stepper(value: $settings.pomodoroShortBreak, in: 1...30) {
+                    LabeledContent(L("Короткий перерыв", "Short break"), value: Fmt.duration(settings.pomodoroShortBreak))
+                }
+                Stepper(value: $settings.pomodoroLongBreak, in: 5...60, step: 5) {
+                    LabeledContent(L("Длинный перерыв", "Long break"), value: Fmt.duration(settings.pomodoroLongBreak))
+                }
+                Stepper(value: $settings.pomodoroRounds, in: 2...8) {
+                    LabeledContent(L("Фокусов до длинного перерыва", "Focus rounds before a long break"), value: "\(settings.pomodoroRounds)")
+                }
+                Toggle(L("Начинать перерыв сам", "Start breaks automatically"), isOn: $settings.pomodoroAutoBreak)
+                Toggle(L("Начинать следующий фокус сам", "Start the next focus automatically"), isOn: $settings.pomodoroAutoFocus)
+            }
+
+            Section {
+                HStack {
+                    Picker(L("Сигнал", "Sound"), selection: $settings.timerSound) {
+                        Text(L("Без звука", "None")).tag(TimerSounds.silent)
+                        Divider()
+                        ForEach(TimerSounds.systemSounds, id: \.self) { name in
+                            Text(name).tag(name)
+                        }
+                    }
+                    Button {
+                        TimerSounds.shared.play()
+                    } label: {
+                        Image(systemName: "play.fill")
+                    }
+                    .disabled(settings.timerSound == TimerSounds.silent)
+                    .help(L("Прослушать", "Preview"))
+                }
+                .onChange(of: settings.timerSound) { _, _ in TimerSounds.shared.play() }
+                LabeledContent(L("Громкость", "Volume")) {
+                    Slider(value: $settings.timerVolume, in: 0.1...1) { editing in
+                        if !editing { TimerSounds.shared.play() }
+                    }
+                }
+                Toggle(L("Повторять, пока не отреагирую", "Repeat until I respond"), isOn: $settings.timerRepeat)
+                Picker(L("Предупредить, что скоро конец", "Warn before the end"), selection: $settings.timerWarning) {
+                    Text(L("Нет", "Off")).tag(0)
+                    Text(L("За 1 минуту", "1 minute before")).tag(1)
+                    Text(L("За 5 минут", "5 minutes before")).tag(5)
+                }
+                .onChange(of: settings.timerWarning) { _, value in
+                    if value > 0 { TimerSounds.shared.play(TimerSounds.warningSound) }
+                }
+            } header: {
+                Text(L("Звук", "Sound"))
+            } footer: {
+                Text(L("Сигнал повторяется до 30 секунд — пока вы не наведёте на остров или не нажмёте кнопку. Предупреждение — один тихий щелчок.",
+                       "The sound repeats for up to 30 seconds — until you hover over the island or press a button. The warning is a single soft tick."))
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
+                Picker(L("Звук", "Sound"), selection: $settings.focusNoise) {
+                    ForEach(FocusNoise.allCases) { noise in
+                        Text(noise.name).tag(noise)
+                    }
+                }
+                Picker(L("Когда играть", "Play while"), selection: $settings.noiseScope) {
+                    Text(L("Идёт фокус помодоро", "A Pomodoro focus runs")).tag(NoiseScope.focus)
+                    Text(L("Идёт любой таймер или учёт", "Any timer or tracking runs")).tag(NoiseScope.anyTimer)
+                }
+                .disabled(settings.focusNoise == .off)
+                LabeledContent(L("Громкость", "Volume")) {
+                    HStack {
+                        Slider(value: $settings.noiseVolume, in: 0.05...1)
+                        Button(previewingNoise ? L("Стоп", "Stop") : L("Прослушать", "Preview")) {
+                            TimerSounds.shared.togglePreview()
+                            previewingNoise = TimerSounds.shared.previewingNoise
+                        }
+                    }
+                }
+                .disabled(settings.focusNoise == .off)
+            } header: {
+                Text(L("Фоновый звук", "Background sound"))
+            } footer: {
+                Text(L("На перерывах и на паузе молчит. Звук генерируется на Mac, без файлов и интернета.",
+                       "Silent during breaks and pauses. Generated on your Mac — no files, no internet."))
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
+                LabeledContent(L("Записей", "Entries"), value: "\(log.entries.count)")
+                Button(L("Очистить историю…", "Clear history…"), role: .destructive) { confirmClear = true }
+                    .disabled(log.entries.isEmpty)
+            } header: {
+                Text(L("История", "History"))
+            } footer: {
+                Text(L("Сколько длились таймеры, учёт и встречи вне календаря. Хранится только на этом Mac, \(TimeLog.keepDays) дней.",
+                       "How long your timers, tracking and off-calendar meetings ran. Stays on this Mac for \(TimeLog.keepDays) days."))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(height: 560)
+        .confirmationDialog(L("Удалить всю историю таймеров?", "Delete all timer history?"), isPresented: $confirmClear) {
+            Button(L("Удалить", "Delete"), role: .destructive) { TimeLog.shared.clear() }
+        }
+        .onDisappear {
+            if TimerSounds.shared.previewingNoise { TimerSounds.shared.togglePreview() }
+            previewingNoise = false
+        }
     }
 }
 

@@ -101,6 +101,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         header.isEnabled = false
         menu.addItem(header)
         menu.addItem(.separator())
+        addTimerItems(to: menu)
+        menu.addItem(.separator())
 
         let settings = NSMenuItem(title: L("Настройки…", "Settings…"), action: #selector(openSettings), keyEquivalent: ",")
         settings.target = self
@@ -113,6 +115,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let quit = NSMenuItem(title: L("Выйти из Vaulto Island", "Quit Vaulto Island"), action: #selector(quit), keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)
+    }
+
+    // MARK: - Timers in the menu
+
+    private func addTimerItems(to menu: NSMenu) {
+        let service = TimerService.shared
+        let now = Date()
+        for timer in service.ordered {
+            let item = NSMenuItem(title: "\(timer.displayTitle) — \(timer.clock(at: now))\(timer.isRunning ? "" : " ⏸")",
+                                  action: nil, keyEquivalent: "")
+            item.image = NSImage(systemSymbolName: timer.kind.symbol, accessibilityDescription: nil)
+            let sub = NSMenu()
+            sub.addItem(action(timer.isRunning ? L("Пауза", "Pause") : L("Продолжить", "Resume")) { service.toggle(timer.id) })
+            if timer.duration != nil {
+                sub.addItem(action(L("+5 минут", "+5 minutes")) { service.extend(timer.id, minutes: 5) })
+            }
+            if timer.kind.isPomodoro {
+                sub.addItem(action(L("Пропустить фазу", "Skip phase")) { service.skip(timer.id) })
+            }
+            sub.addItem(action(L("Остановить", "Stop")) { service.stop(timer.id) })
+            item.submenu = sub
+            menu.addItem(item)
+        }
+
+        let start = NSMenuItem(title: L("Новый таймер", "New Timer"), action: nil, keyEquivalent: "")
+        start.image = NSImage(systemSymbolName: "timer", accessibilityDescription: nil)
+        let sub = NSMenu()
+        sub.addItem(action(L("Помодоро (\(AppSettings.shared.pomodoroFocus) мин)", "Pomodoro (\(AppSettings.shared.pomodoroFocus) min)")) {
+            service.startPomodoro()
+        })
+        sub.addItem(action(L("Секундомер", "Stopwatch")) { service.startStopwatch() })
+        sub.addItem(.separator())
+        for minutes in [1] + TimerService.countdownPresets + [60] {
+            sub.addItem(action(L("\(minutes) мин", "\(minutes) min")) { service.startCountdown(minutes: minutes) })
+        }
+        sub.addItem(.separator())
+        sub.addItem(action(L("Встреча сейчас, 30 мин", "Meeting now, 30 min")) {
+            LocalMeetings.shared.add(title: "", start: Date(), minutes: 30, link: nil)
+        })
+        start.submenu = sub
+        menu.addItem(start)
+
+        if service.timers.count > 1 {
+            menu.addItem(action(L("Остановить все таймеры", "Stop All Timers")) { service.stopAllTimers() })
+        }
+    }
+
+    private func action(_ title: String, _ handler: @escaping @MainActor () -> Void) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: #selector(MenuAction.run), keyEquivalent: "")
+        let target = MenuAction(handler)
+        item.target = target
+        item.representedObject = target  // меню не держит target сильно
+        return item
     }
 
     @objc func checkForUpdates() {
@@ -159,4 +214,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         island?.stop()
         NSApp.terminate(nil)
     }
+}
+
+/// Замыкание как target пункта меню.
+@MainActor
+final class MenuAction: NSObject {
+    private let handler: @MainActor () -> Void
+    init(_ handler: @escaping @MainActor () -> Void) { self.handler = handler }
+    @objc func run() { handler() }
 }

@@ -58,6 +58,11 @@
   <sub>Something playing? The player slides in next to your agenda — Music, Spotify, browsers, anything in Control Center. Click the cover to jump to the app or browser tab.</sub>
 </p>
 
+<p align="center">
+  <img src="docs/screenshots/timers.png" alt="Timers tab: a countdown, Pomodoro focus, tracked time and an off-calendar meeting" width="820"><br>
+  <sub>Timers, Pomodoro and tracking in one tab — plus meetings that aren't in your calendar. <i>Today</i> adds up where the time went.</sub>
+</p>
+
 <table>
   <tr>
     <td width="50%"><img src="docs/screenshots/quiet-day.png" alt="A clear day: time, date and a Calendar button"></td>
@@ -84,7 +89,10 @@
 | ⏱ **Meeting countdown** | Wings around the notch from 5–30 min before a meeting (you choose). Seconds in the last minute, a progress ring while it runs. Back-to-back meetings hand over automatically. |
 | 🎥 **One-click join** | A button per meeting link, labelled with the service. Outlook SafeLinks and Google redirect links are unwrapped. |
 | 🙈 **Dismiss early** | Meeting ended early or you're skipping it? Hit ×. Changed your mind — *Restore*. |
-| 🔔 **Gentle reminders** | 10 and 5 minutes before (configurable) the island bounces (or peeks for 2.5 s) with a soft trackpad tap. It never steals focus. |
+| 🍅 **Timers & Pomodoro** | Countdowns in one click (5–45 min or your own, with a name), a stopwatch to track how long a task really takes, and Pomodoro with focus rounds, short and long breaks. Pause, +1/+5 min, skip a phase. The ring and time sit next to the notch; when time is up the island rings (any macOS sound, repeat until you react) and peeks; an optional soft tick 1 or 5 minutes before the end. Background sound while you work: clock ticking, ticking with rain, white/pink/brown noise. |
+| 👥 **Meetings that aren't in your calendar** | A call someone pinged you about, a chat at 15:00: add it in the island (now or later today, any length, optional call link). It gets the same countdown, reminders and *Join* button as calendar events — and stays only in the island. |
+| 📈 **Your day** | *Today* adds up focus, Pomodoros, meetings and tracked time by name. History stays on your Mac (90 days). |
+| 🔔 **Gentle reminders** | 10 and 5 minutes before (configurable) the island bounces (or peeks for 2.5 s) with a soft trackpad tap — and, if you like, a sound. It never steals focus. |
 | 🪞 **Camera mirror** | Check your hair before the call — right from the notch. The camera runs only while the mirror is visible. |
 | 🎙 **Dictation** | With [Vaulto Note](https://github.com/dirusanov/vaulto-note-mac) (free offline Whisper dictation), the notch shows a red dot, your voice level and a timer while you speak, then a checkmark when the text lands. |
 | 🎵 **Now Playing** | Artwork and equalizer in the notch, full controls when expanded. Click the cover to jump to what's playing — the app, or the exact browser tab (Chrome, Brave, Edge, Arc, Safari…). Some sites ignore next/previous from outside the browser (YouTube on a single video); the island notices and offers to open the tab instead. |
@@ -134,6 +142,7 @@ Made-up events and music, no calendar access needed — great for UI work and sc
 ```bash
 ISLAND_DEMO=1 ISLAND_DEMO_MUSIC=1 .build/release/VaultoIsland     # a meeting in 6 minutes + music
 ISLAND_DEMO=live .build/release/VaultoIsland                     # a meeting in progress
+ISLAND_DEMO=empty ISLAND_DEMO_TIMERS=1 ISLAND_TAB=timers .build/release/VaultoIsland   # timers, Pomodoro, an off-calendar meeting
 scripts/make-docs.sh                                     # regenerate every image in docs/
 ```
 

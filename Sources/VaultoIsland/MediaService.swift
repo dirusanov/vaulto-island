@@ -193,11 +193,7 @@ final class MediaService: ObservableObject {
         }
     }
 
-    /// Когда остров последний раз переключал трек (следующий/предыдущий).
-    private var lastSkipCommand: Date = .distantPast
-
     func send(_ commandID: Int) {
-        if commandID == 4 || commandID == 5 { lastSkipCommand = Date() }
         guard let paths = adapterPaths else { return }
         let script = paths.script, framework = paths.framework
         DispatchQueue.global(qos: .userInitiated).async {
@@ -218,7 +214,13 @@ final class MediaService: ObservableObject {
     }
 
     // MRMediaRemoteCommand: 2 = togglePlayPause, 4 = nextTrack, 5 = previousTrack
-    func togglePlayPause() { if !revealInstead() { send(2) } }
+    func togglePlayPause() {
+        if revealInstead() { return }
+        send(2)
+        // Браузер отдаёт системе одну сессию на все вкладки. Когда сайт на паузе отпускает её
+        // (так делает Яндекс Музыка), «Играть» уходит другой вкладке — например, YouTube.
+        if let card = nowPlaying, !card.playing, Self.isBrowser(card) { verifyResume(card) }
+    }
     func nextTrack() { if !revealInstead() { sendChecked(4) } }
     func previousTrack() { if !revealInstead() { sendChecked(5) } }
 
@@ -264,6 +266,50 @@ final class MediaService: ObservableObject {
                 log("media: команда \(commandID) \(worked ? "сработала" : "проигнорирована плеером")")
                 guard !worked, self.nowPlaying?.title == beforeTitle else { return }
                 self.showIgnored()
+            }
+        }
+    }
+
+    /// «Играть» запустил не ту вкладку браузера: вернуть её на паузу и открыть нужную.
+    @Published private(set) var redirectedPlay = false
+    private var redirectedTask: Task<Void, Never>?
+
+    static func isBrowser(_ track: NowPlaying) -> Bool {
+        let owner = MediaSource.owner(of: track)
+        return MediaSource.chromium.contains(owner) || MediaSource.safari.contains(owner)
+    }
+
+    private func verifyResume(_ expected: NowPlaying) {
+        guard let paths = adapterPaths else { return }
+        let script = paths.script, framework = paths.framework
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1.2) {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+            proc.arguments = [script, framework, "get", "--now"]
+            let out = Pipe()
+            proc.standardOutput = out
+            proc.standardError = FileHandle.nullDevice
+            guard (try? proc.run()) != nil else { return }
+            let data = out.fileHandleForReading.readDataToEndOfFile()
+            proc.waitUntilExit()
+            let info = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+            let title = info["title"] as? String ?? ""
+            let playing = (info["playing"] as? Bool) ?? ((info["playbackRate"] as? Double ?? 0) > 0)
+            Task { @MainActor in
+                guard playing, !title.isEmpty, title != expected.title else {
+                    log("media: «Играть» — заиграло то, что ждали")
+                    return
+                }
+                log("media: браузер включил другую вкладку («\(title)» вместо «\(expected.title)») — ставлю её на паузу, открываю нужную")
+                self.send(1)
+                MediaSource.reveal(expected)
+                self.redirectedTask?.cancel()
+                self.redirectedPlay = true
+                self.redirectedTask = Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(6))
+                    guard !Task.isCancelled else { return }
+                    self.redirectedPlay = false
+                }
             }
         }
     }
@@ -326,18 +372,14 @@ final class MediaService: ObservableObject {
         if next.id != elected?.id {
             log("media: «\(next.title)» — \(next.artist) [\(next.bundleID) pid=\(next.pid.map(String.init) ?? "?")]")
             lastArtworkKey = nil
-            // Та же сессия сменила трек: прошлый не «играет в другой вкладке», если он доиграл
-            // или трек переключили (кнопкой острова). Иначе в Яндекс Музыке и других сервисах
-            // с автопереходом прошлые треки копились как «играющие», и на паузе остров
-            // показывал фантомную вкладку — а «Играть» вместо команды открывал вкладку.
-            if let previous = elected, previous.playing, Self.owner(previous) == Self.owner(next) {
-                let finished = previous.duration > 0
-                    && previous.elapsed + Date().timeIntervalSince(previous.receivedAt) >= previous.duration - 10
-                let skipped = Date().timeIntervalSince(lastSkipCommand) < 5
-                if finished || skipped {
-                    heardPlaying[previous.id] = nil
-                    if Self.trace { log("media: «\(previous.title)» сменился в той же сессии — не кандидат") }
-                }
+            // Та же сессия (одно приложение — у браузера одна на все вкладки) сменила трек:
+            // прежний больше не кандидат на «играет в другой вкладке». Отличить «вкладка
+            // переключилась на следующее видео» от «две вкладки играют разом» по данным macOS
+            // нельзя, а фантом хуже: на паузе остров показывал прошлое видео YouTube или прошлый
+            // трек Яндекс Музыки, и «Играть» открывал вкладку вместо команды.
+            if let previous = elected, Self.owner(previous) == Self.owner(next) {
+                heardPlaying[previous.id] = nil
+                if Self.trace { log("media: «\(previous.title)» сменился в той же сессии — не кандидат") }
             }
         }
 

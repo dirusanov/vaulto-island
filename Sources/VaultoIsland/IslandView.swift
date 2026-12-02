@@ -1229,7 +1229,7 @@ struct PlayerColumn: View {
 
                 Spacer(minLength: 0)
 
-                if media.source != .elected || media.ignoredCommand {
+                if media.source != .elected || media.ignoredCommand || media.redirectedPlay {
                     // Сайт не переключает трек по команде извне, или это не тот плеер, которым
                     // macOS даёт управлять, — честно говорим и даём выход.
                     Button { MediaSource.reveal(now) } label: {
@@ -1270,6 +1270,7 @@ struct PlayerColumn: View {
             .padding(12)
             .frame(maxHeight: .infinity, alignment: .top)
             .animation(.easeOut(duration: 0.2), value: media.ignoredCommand)
+            .animation(.easeOut(duration: 0.2), value: media.redirectedPlay)
             .animation(.easeOut(duration: 0.2), value: media.source)
             .background(
                 ZStack {
@@ -1379,6 +1380,9 @@ struct PlayerColumn: View {
     }
 
     private func ignoredText(_ now: NowPlaying) -> String {
+        if media.redirectedPlay {
+            return L("Браузер включил другую вкладку — открыл нужную", "The browser played another tab — opened this one")
+        }
         let app = MediaSource.appName(of: now)
         let isBrowser = MediaSource.chromium.contains(MediaSource.owner(of: now))
             || MediaSource.safari.contains(MediaSource.owner(of: now))

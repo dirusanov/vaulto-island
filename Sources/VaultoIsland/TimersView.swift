@@ -18,6 +18,8 @@ final class TimerNav: ObservableObject {
         case today
         /// Над чем работаем: задача для идущего таймера.
         case task(UUID)
+        /// «Что сделали?» — заметка к записи в истории; fromProgress — вернуться в «Прогресс».
+        case note(UUID, fromProgress: Bool)
     }
 
     enum ComposerKind: String, CaseIterable {
@@ -61,7 +63,7 @@ final class TimerNav: ObservableObject {
     /// Открыт экран с полем ввода — остров закреплён и принимает клавиатуру.
     var composing: Bool {
         switch screen {
-        case .composer, .task: return true
+        case .composer, .task, .note: return true
         default: return false
         }
     }
@@ -100,6 +102,7 @@ struct TimersTabView: View {
             case .composer(let kind): TimerComposer(kind: kind)
             case .today: ProgressScreen()
             case .task(let id): TaskPicker(timerID: id)
+            case .note(let id, let fromProgress): NoteScreen(entryID: id, fromProgress: fromProgress)
             case .main: TimersMainView()
             }
         }
@@ -108,6 +111,11 @@ struct TimersTabView: View {
             // Тест: ISLAND_TIMER_SCREEN=task — выбор задачи для главного таймера.
             if ProcessInfo.processInfo.environment["ISLAND_TIMER_SCREEN"] == "task", let id = TimerService.shared.primary?.id {
                 nav.screen = .task(id)
+            }
+            // Тест: ISLAND_TIMER_SCREEN=note — заметка к последней сессии.
+            if ProcessInfo.processInfo.environment["ISLAND_TIMER_SCREEN"] == "note",
+               let id = TimeLog.shared.entries.last(where: { $0.kind == "focus" || $0.kind == "stopwatch" })?.id {
+                nav.screen = .note(id, fromProgress: false)
             }
         }
     }
@@ -242,7 +250,11 @@ struct TimerCard: View {
                     }
                     RoundIcon("stop.fill", size: narrow ? 28 : 30,
                               help: L("Завершить и записать в статистику", "Finish and log it")) {
-                        service.stop(timer.id)
+                        let entry = service.stop(timer.id)
+                        // Помодоро и секундомер — спросить, что сделали (можно пропустить).
+                        if hasTask, settings.askNote, let entry {
+                            TimerNav.shared.show(.note(entry, fromProgress: false))
+                        }
                     }
                 }
                 footer
@@ -1033,6 +1045,91 @@ private struct TaskPicker: View {
     }
 }
 
+// MARK: - Заметка к сессии
+
+/// «Что сделали?» после помодоро или секундомера — одна строка, можно пропустить.
+private struct NoteScreen: View {
+    let entryID: UUID
+    let fromProgress: Bool
+    @ObservedObject private var log = TimeLog.shared
+    @State private var text = ""
+    @State private var done = false
+    @FocusState private var focused: Bool
+
+    private var entry: TimeEntry? { log.entry(entryID) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            BackHeader(title: L("Что сделали?", "What did you get done?")) { close() }
+            if let entry {
+                HStack(spacing: 6) {
+                    Image(systemName: entry.kind == "focus" ? TimerKind.focus.symbol : TimerKind.stopwatch.symbol)
+                        .font(.system(size: 10, weight: .semibold))
+                        .symbolRenderingMode(.monochrome)
+                        .foregroundStyle(entry.kind == "focus" ? TimerKind.focus.tint : TimerKind.stopwatch.tint)
+                    Text(entry.title.isEmpty ? (entry.kind == "focus" ? L("Помодоро", "Pomodoro") : L("Без названия", "Untitled")) : entry.title)
+                        .font(.system(size: 12, weight: .semibold))
+                        .lineLimit(1)
+                    Text("· " + Fmt.time(entry.start) + "–" + Fmt.time(entry.end) + " · " + TimerClock.short(entry.seconds))
+                        .font(.system(size: 12, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(Island.tertiary)
+                        .lineLimit(1)
+                }
+            }
+            TextField("", text: $text, prompt: Text(L("Например: прошёл 3 урок, разобрал почту", "E.g. finished lesson 3, cleared the inbox"))
+                .foregroundStyle(Island.tertiary), axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .lineLimit(1...3)
+                .focused($focused)
+                .onSubmit { save() }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Island.fill))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(focused ? TimerKind.stopwatch.tint.opacity(0.6) : Island.hairline, lineWidth: 1))
+            HStack(spacing: 8) {
+                Button { close() } label: {
+                    Text(entry?.note == nil ? L("Пропустить", "Skip") : L("Отмена", "Cancel"))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Island.secondary)
+                }
+                .buttonStyle(PressableStyle())
+                Spacer(minLength: 4)
+                Button { save() } label: {
+                    Text(L("Сохранить", "Save"))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.black.opacity(0.85))
+                        .padding(.horizontal, 14)
+                        .frame(height: 28)
+                        .background(Capsule().fill(TimerKind.stopwatch.tint))
+                        .fixedSize()
+                }
+                .buttonStyle(PressableStyle())
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .onExitCommand { close() }
+        .onAppear {
+            text = entry?.note ?? ""
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { focused = true }
+        }
+    }
+
+    private func save() {
+        guard !done else { return }
+        done = true
+        log.setNote(entryID, text)
+        close()
+    }
+
+    private func close() {
+        focused = false
+        TimerNav.shared.show(fromProgress ? .today : .main)
+    }
+}
+
 // MARK: - Фоновый звук на карточке
 
 /// Ряд «Тихо · Тик-так · Дождь · Шум» прямо в карточке таймера.
@@ -1155,7 +1252,22 @@ struct TimerAlertBanner: View {
             Pill(L("Ещё раз", "Again"), symbol: "arrow.clockwise") { service.again(minutes: original) }
                 .help(L("Запустить снова на \(original) мин", "Run it again for \(original) min"))
             Pill("+5 " + L("мин", "min")) { service.again(minutes: 5) }
+        } else if alert.finished.kind == .focus, let entry = alert.entryID {
+            Pill(L("Заметка", "Note"), symbol: "square.and.pencil") {
+                IslandNav.shared.show(.timers)
+                TimerNav.shared.show(.note(entry, fromProgress: false))
+            }
+            .help(L("Записать, что сделали за этот фокус", "Write down what you got done"))
+            if let next = alert.next, !alert.nextStarted {
+                startNextButton(next)
+            }
         } else if let next = alert.next, !alert.nextStarted {
+            startNextButton(next)
+        }
+    }
+
+    private func startNextButton(_ next: IslandTimer) -> some View {
+        Group {
             Button { service.startNext() } label: {
                 Text(next.kind == .focus ? L("Начать фокус", "Start focus") : L("Начать перерыв", "Start break"))
                     .font(.system(size: 12, weight: .semibold))

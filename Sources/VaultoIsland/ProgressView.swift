@@ -58,6 +58,8 @@ struct ProgressScreen: View {
     @State private var weekOffset = 0
     @State private var weekScope = false
     @State private var pendingDelete: TaskTotal?
+    /// Раскрытая задача: её сессии с заметками.
+    @State private var expanded: String?
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
@@ -86,6 +88,13 @@ struct ProgressScreen: View {
                     excluded(weekScope ? week : [day])
                         .padding(.top, 6)
                 }
+            }
+        }
+        .onAppear {
+            // Тест: ISLAND_PROGRESS_EXPAND=1 — раскрыть самую большую задачу дня.
+            if ProcessInfo.processInfo.environment["ISLAND_PROGRESS_EXPAND"] != nil {
+                let today = DayKey(Date())
+                expanded = TimeLog.tasks(in: [log.liveDays()[today] ?? DayStats(day: today)]).first?.key
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
@@ -244,10 +253,14 @@ struct ProgressScreen: View {
                     VStack(spacing: 2) {
                         ForEach(tasks) { task in
                             taskRow(task, top: top)
+                            if expanded == task.key {
+                                sessionList(task, days: Set(days.map(\.day)))
+                                    .transition(.opacity)
+                            }
                         }
                     }
                 }
-                .frame(maxHeight: narrow ? 96 : 120)
+                .frame(maxHeight: narrow ? 130 : 160)
             }
         }
     }
@@ -310,6 +323,7 @@ struct ProgressScreen: View {
         }
         .padding(.vertical, 3)
         .contentShape(Rectangle())
+        .onTapGesture { withAnimation(navSpring) { expanded = expanded == task.key ? nil : task.key } }
         .contextMenu {
             if isFocus {
                 Button(L("Начать фокус", "Start focus")) { TimerService.shared.startPomodoro(); TimerNav.shared.show(.main) }
@@ -327,7 +341,53 @@ struct ProgressScreen: View {
                 }
             }
         }
-        .help(isFocus ? "" : L("Правый клик — засечь снова или удалить", "Right-click to track again or remove"))
+        .help(L("Нажмите — сессии и заметки · правый клик — засечь снова или удалить",
+                "Click for sessions and notes · right-click to track again or remove"))
+    }
+
+    /// Сессии раскрытой задачи: время, длительность, заметка (или «＋ заметка»).
+    private func sessionList(_ task: TaskTotal, days: Set<DayKey>) -> some View {
+        let sessions = TimeLog.shared.sessions(taskKey: task.key, days: days)
+        return VStack(alignment: .leading, spacing: 4) {
+            if sessions.isEmpty {
+                Text(L("Сессия ещё идёт — заметку можно добавить после ■", "Still running — add a note after ■"))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Island.tertiary)
+            }
+            ForEach(sessions.prefix(8)) { session in
+                Button { TimerNav.shared.show(.note(session.id, fromProgress: true)) } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(sessionTime(session))
+                            .font(.system(size: 11, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(Island.tertiary)
+                            .fixedSize()
+                        if let note = session.note {
+                            Text(note)
+                                .font(.system(size: 12))
+                                .foregroundStyle(Island.secondary)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                        } else {
+                            Text(L("＋ заметка", "＋ note"))
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(Island.tertiary.opacity(0.8))
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressableStyle())
+                .help(session.note == nil ? L("Добавить заметку", "Add a note") : L("Изменить заметку", "Edit the note"))
+            }
+        }
+        .padding(.leading, 22)
+        .padding(.bottom, 4)
+    }
+
+    private func sessionTime(_ session: TimeEntry) -> String {
+        let day = Calendar.current.isDateInToday(session.end) ? "" : Self.dayTitle(DayKey(session.end)) + " "
+        return day + Fmt.time(session.start) + "–" + Fmt.time(session.end) + " · " + TimerClock.short(session.seconds)
     }
 
     private func excluded(_ days: [DayStats]) -> some View {

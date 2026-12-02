@@ -148,6 +148,8 @@ struct TimerAlert: Identifiable, Equatable {
     /// Следующая фаза уже запущена сама.
     let nextStarted: Bool
     let at: Date
+    /// Запись в истории о закончившейся сессии — к ней можно добавить заметку.
+    var entryID: UUID? = nil
 
     static func == (lhs: TimerAlert, rhs: TimerAlert) -> Bool { lhs.id == rhs.id }
 }
@@ -379,13 +381,15 @@ final class TimerService: ObservableObject {
         timers[index].duration! += TimeInterval(minutes * 60)
     }
 
-    /// Остановить и записать, сколько прошло.
-    func stop(_ id: UUID) {
-        guard let timer = timers.first(where: { $0.id == id }) else { return }
-        record(timer, at: Date(), completed: false)
+    /// Остановить и записать, сколько прошло. Возвращает запись в истории (если сессия не слишком короткая).
+    @discardableResult
+    func stop(_ id: UUID) -> UUID? {
+        guard let timer = timers.first(where: { $0.id == id }) else { return nil }
+        let entry = record(timer, at: Date(), completed: false)
         withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
             timers.removeAll { $0.id == id }
         }
+        return entry
     }
 
     /// Помодоро: закончить фазу сейчас и сразу начать следующую.
@@ -416,7 +420,7 @@ final class TimerService: ObservableObject {
             }
         }
         let elapsed = min(timer.elapsed(at: endedAt), timer.duration ?? .greatestFiniteMagnitude)
-        record(timer, at: endedAt, completed: !skipped)
+        let entryID = record(timer, at: endedAt, completed: !skipped)
 
         let settings = AppSettings.shared
         var next: IslandTimer?
@@ -436,7 +440,7 @@ final class TimerService: ObservableObject {
         log("timer finished: \(timer.kind.rawValue) «\(timer.title)» skipped=\(skipped) stale=\(stale) next=\(next?.kind.rawValue ?? "—") auto=\(autoStart)")
         guard !skipped, !stale else { return }
 
-        let alert = TimerAlert(finished: timer, next: next, nextStarted: next != nil && autoStart, at: now)
+        let alert = TimerAlert(finished: timer, next: next, nextStarted: next != nil && autoStart, at: now, entryID: entryID)
         self.alert = alert
         TimerSounds.shared.ring(repeating: settings.timerRepeat && !alert.nextStarted)
         onFinish?(alert)
@@ -473,10 +477,11 @@ final class TimerService: ObservableObject {
 
     // MARK: Log
 
-    private func record(_ timer: IslandTimer, at now: Date, completed: Bool) {
+    @discardableResult
+    private func record(_ timer: IslandTimer, at now: Date, completed: Bool) -> UUID? {
         let elapsed = min(timer.elapsed(at: now), timer.duration ?? .greatestFiniteMagnitude)
-        TimeLog.shared.add(kind: timer.kind.logKind, title: timer.title, seconds: elapsed, end: now,
-                           completed: completed, planned: timer.duration)
+        return TimeLog.shared.add(kind: timer.kind.logKind, title: timer.title, seconds: elapsed, end: now,
+                                  completed: completed, planned: timer.duration)
     }
 
     // MARK: Persistence
@@ -540,6 +545,8 @@ struct TimeEntry: Codable, Identifiable, Equatable {
     var completed: Bool
     /// Задуманная длина (фокус, таймер). nil — секундомер, встреча или записи до 0.14.
     var planned: TimeInterval? = nil
+    /// «Что сделали» — заметка к сессии (с 0.16).
+    var note: String? = nil
 
     var seconds: TimeInterval { end.timeIntervalSince(start) }
 
@@ -578,12 +585,31 @@ final class TimeLog: ObservableObject {
         entries = saved.filter { $0.end > horizon }
     }
 
-    func add(kind: String, title: String, seconds: TimeInterval, end: Date, completed: Bool, planned: TimeInterval? = nil) {
-        guard seconds >= Self.minimum else { return }
+    @discardableResult
+    func add(kind: String, title: String, seconds: TimeInterval, end: Date, completed: Bool, planned: TimeInterval? = nil) -> UUID? {
+        guard seconds >= Self.minimum else { return nil }
         let entry = TimeEntry(kind: kind, title: title.trimmingCharacters(in: .whitespacesAndNewlines),
                               start: end.addingTimeInterval(-seconds), end: end, completed: completed, planned: planned)
         entries.append(entry)
         save()
+        return entry.id
+    }
+
+    func entry(_ id: UUID) -> TimeEntry? { entries.first { $0.id == id } }
+
+    /// Заметка «что сделали» к сессии; пустая — убрать.
+    func setNote(_ id: UUID, _ note: String) {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        let clean = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        entries[index].note = clean.isEmpty ? nil : clean
+        save()
+    }
+
+    /// Сессии задачи за дни — для раскрытой строки в «Прогрессе», новые сверху.
+    func sessions(taskKey: String, days: Set<DayKey>) -> [TimeEntry] {
+        entries.filter { ($0.kind == "focus" || $0.kind == "stopwatch")
+            && Self.taskKey(kind: $0.kind, title: $0.title) == taskKey && days.contains(DayKey($0.end)) }
+            .sorted { $0.end > $1.end }
     }
 
     func clear() {
@@ -685,6 +711,13 @@ final class TimeLog: ObservableObject {
         }
         add(2, 16, 20, "stopwatch", "code  review")
         add(3, 17, 15, "stopwatch", "Елка проекта")
+        // Пара заметок «что сделали» — чтобы было видно раскрытые сессии.
+        if let i = list.firstIndex(where: { $0.title == "Code review" && cal.isDateInToday($0.end) }) {
+            list[i].note = L("Разобрал PR #142, оставил 6 комментариев", "Went through PR #142, left 6 comments")
+        }
+        if let i = list.firstIndex(where: { $0.kind == "focus" && cal.isDateInToday($0.end) }) {
+            list[i].note = L("Черновик главы 3", "Draft of chapter 3")
+        }
         entries = list.sorted { $0.end < $1.end }
     }
 

@@ -84,6 +84,8 @@ final class AppSettings: ObservableObject {
             TimerSounds.shared.updateNoise()
         }
     }
+    /// После сессии помодоро или секундомера спросить «что сделали».
+    @Published var askNote: Bool { didSet { save(askNote, "askNote") } }
     /// Цель на день — столько помидоров.
     @Published var goalPomodoros: Int { didSet { save(goalPomodoros, "goalPomodoros") } }
     /// Выходные без фокуса не обрывают серию.
@@ -139,6 +141,7 @@ final class AppSettings: ObservableObject {
         noiseScope = NoiseScope(rawValue: get("noiseScope", "focus")) ?? .focus
         timerWarning = get("timerWarning", 0)
         goalPomodoros = get("goalPomodoros", 6)
+        askNote = get("askNote", true)
         streakSkipsWeekends = get("streakSkipsWeekends", true)
         reminderSound = get("reminderSound", "none")
     }

@@ -452,6 +452,7 @@ private struct TimersPane: View {
                     LabeledContent(L("Цель: помидоров в день", "Goal: pomodoros a day"), value: "\(settings.goalPomodoros)")
                 }
                 Toggle(L("Выходные не прерывают серию", "Weekends don't break the streak"), isOn: $settings.streakSkipsWeekends)
+                Toggle(L("После сессии спрашивать, что сделано", "Ask what you got done after a session"), isOn: $settings.askNote)
                 ProgressHeatmap()
                     .padding(.vertical, 4)
             } header: {

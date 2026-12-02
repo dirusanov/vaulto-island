@@ -15,6 +15,14 @@ struct NowPlaying: Equatable {
     var artwork: NSImage?
 
     var id: String { "\(bundleID)|\(title)|\(artist)" }
+
+    /// По расчёту трек уже должен был закончиться (позиция ушла за длину) — значит, он не играет.
+    /// Нужен для «другой вкладки»: фоновая вкладка браузера о себе не сообщает, а трек с известной
+    /// длиной не может звучать дольше неё.
+    func hasEnded(at now: Date, slack: Double = 5) -> Bool {
+        guard duration > 0 else { return false }
+        return elapsed + now.timeIntervalSince(receivedAt) > duration + slack
+    }
 }
 
 /// Now Playing через MediaRemoteAdapter (BSD-3, ungive/mediaremote-adapter).
@@ -185,7 +193,11 @@ final class MediaService: ObservableObject {
         }
     }
 
+    /// Когда остров последний раз переключал трек (следующий/предыдущий).
+    private var lastSkipCommand: Date = .distantPast
+
     func send(_ commandID: Int) {
+        if commandID == 4 || commandID == 5 { lastSkipCommand = Date() }
         guard let paths = adapterPaths else { return }
         let script = paths.script, framework = paths.framework
         DispatchQueue.global(qos: .userInitiated).async {
@@ -314,6 +326,19 @@ final class MediaService: ObservableObject {
         if next.id != elected?.id {
             log("media: «\(next.title)» — \(next.artist) [\(next.bundleID) pid=\(next.pid.map(String.init) ?? "?")]")
             lastArtworkKey = nil
+            // Та же сессия сменила трек: прошлый не «играет в другой вкладке», если он доиграл
+            // или трек переключили (кнопкой острова). Иначе в Яндекс Музыке и других сервисах
+            // с автопереходом прошлые треки копились как «играющие», и на паузе остров
+            // показывал фантомную вкладку — а «Играть» вместо команды открывал вкладку.
+            if let previous = elected, previous.playing, Self.owner(previous) == Self.owner(next) {
+                let finished = previous.duration > 0
+                    && previous.elapsed + Date().timeIntervalSince(previous.receivedAt) >= previous.duration - 10
+                let skipped = Date().timeIntervalSince(lastSkipCommand) < 5
+                if finished || skipped {
+                    heardPlaying[previous.id] = nil
+                    if Self.trace { log("media: «\(previous.title)» сменился в той же сессии — не кандидат") }
+                }
+            }
         }
 
         let artworkText = payload["artworkData"] as? String
@@ -490,6 +515,9 @@ final class MediaService: ObservableObject {
     ///    на всё приложение, и MediaRemote про вторую вкладку не знает);
     /// 4. иначе — выбранный плеер как есть (на паузе).
     private func resolve(outputs given: [AudioActivity.Output]? = nil, reason: String? = nil) {
+        // Треки, которые по расчёту уже доиграли, точно не звучат в другой вкладке.
+        let now = Date()
+        heardPlaying = heardPlaying.filter { !$0.value.hasEnded(at: now) }
         var shown = elected
         var newSource = Source.elected
         if elected?.playing != true, let outputs = given ?? AudioActivity.outputs(), !outputs.isEmpty {

@@ -270,6 +270,16 @@ enum StatsSelfTest {
         check(TimeLog.taskKey(kind: "focus", title: "") == "focus" && TimeLog.taskKey(kind: "stopwatch", title: " ") == "stopwatch|",
               "untitled keys")
 
+        // Медиа: трек, который по расчёту доиграл, не может звучать в «другой вкладке».
+        let t0 = Date().addingTimeInterval(-300)
+        var track = NowPlaying(title: "Song", artist: "A", album: "", bundleID: "com.brave.Browser", parentBundleID: nil,
+                               pid: 1, playing: true, elapsed: 30, duration: 200, receivedAt: t0)
+        check(track.hasEnded(at: Date()), "media: track past its end")
+        track.receivedAt = Date().addingTimeInterval(-60)
+        check(!track.hasEnded(at: Date()), "media: track still within its length")
+        track.duration = 0
+        check(!track.hasEnded(at: Date()), "media: unknown length never ends")
+
         log(failures.isEmpty ? "SELFTEST stats: PASS" : "SELFTEST stats: FAIL \(failures)")
         return failures.isEmpty
     }

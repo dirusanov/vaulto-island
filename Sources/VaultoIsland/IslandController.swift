@@ -53,6 +53,25 @@ final class IslandController {
             self?.window.timerFinished(alert)
         }
         TimerService.shared.start()
+        // Отладка: ISLAND_DEBUG_MEDIA=1 — кнопки плеера можно «нажать» извне
+        // (distributed notification com.vaulto.island.debug, userInfo cmd = toggle | next | prev).
+        if ProcessInfo.processInfo.environment["ISLAND_DEBUG_MEDIA"] != nil {
+            DistributedNotificationCenter.default().addObserver(
+                forName: Notification.Name("com.vaulto.island.debug"), object: nil, queue: .main
+            ) { note in
+                let cmd = note.userInfo?["cmd"] as? String ?? ""
+                MainActor.assumeIsolated {
+                    let media = MediaService.shared
+                    log("DEBUG press \(cmd): card «\(media.nowPlaying?.title ?? "—")» playing=\(media.nowPlaying?.playing ?? false) source=\(media.source)")
+                    switch cmd {
+                    case "toggle": media.togglePlayPause()
+                    case "next": media.nextTrack()
+                    case "prev": media.previousTrack()
+                    default: break
+                    }
+                }
+            }
+        }
 
         holdOpen = ProcessInfo.processInfo.environment["ISLAND_HOLD_OPEN"] != nil
         guard let screen = IslandWindowController.preferredScreen() else { return }

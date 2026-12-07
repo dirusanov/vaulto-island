@@ -250,6 +250,11 @@ struct IslandExpandedView: View {
             if let message = messages.latest {
                 MessageBanner(message: message, more: messages.unreadBesidesLatest)
                     .transition(.opacity.combined(with: .move(edge: .top)))
+            } else if let badge = messages.badge(settings.messagesBadge) {
+                // Баннера нет (каналы, закрыли крестиком, прошло 30 мин), а значок горит —
+                // объясняем, что это, и даём открыть мессенджер или убрать значок.
+                MessagesStrip(badge: badge)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
             if let alert = timers.alert {
@@ -494,6 +499,146 @@ struct ReminderBanner: View {
 
 // MARK: - Messages
 
+/// Значок сообщений у выреза: иконка мессенджера с цветной точкой, как значок на иконке приложения.
+/// Красный — лично вам (личка, @упоминание), синий — остальное.
+enum MessageWing {
+    static let inset: CGFloat = 8
+    /// Обе стороны одной ширины — остров ровно по центру чёлки.
+    static let width: CGFloat = 38
+    static let icon: CGFloat = 18
+    /// Полоска под маленькую иконку, когда крылья заняты другим.
+    static let edge: CGFloat = 24
+    static let red = Color(red: 1.0, green: 0.27, blue: 0.23)
+    static func color(_ badge: MessageBadge) -> Color { badge.urgent ? red : Island.accent }
+
+    /// «1м», «12м», «2ч», «3д» — коротко, чтобы влезло в крыло.
+    @MainActor static func elapsed(since date: Date, now: Date) -> String {
+        let minutes = max(1, Int(now.timeIntervalSince(date) / 60))
+        if minutes < 60 { return "\(minutes)" + L("м", "m") }
+        let hours = minutes / 60
+        if hours < 24 { return "\(hours)" + L("ч", "h") }
+        return "\(hours / 24)" + L("д", "d")
+    }
+}
+
+/// Полоска в раскрытом острове: «Вам написали · 2  12м  ×». Нажатие — открыть мессенджер,
+/// крестик — убрать значок до новых сообщений (в самом мессенджере ничего не меняется).
+struct MessagesStrip: View {
+    let badge: MessageBadge
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 15)) { context in
+            HStack(spacing: 9) {
+                MessageSourceIcon(badge: badge, size: 18)
+                Text((badge.urgent ? L("Вам написали", "For you") : L("Новые сообщения", "New messages")) + " · \(badge.count)")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Island.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text(MessageWing.elapsed(since: badge.since, now: context.date))
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(MessageWing.color(badge))
+                    .fixedSize()
+                SmallIcon("xmark", help: L("Убрать значок до новых сообщений", "Hide the badge until new messages")) {
+                    MessageCenter.shared.clearAll()
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background(RoundedRectangle(cornerRadius: Island.cardRadius, style: .continuous)
+                .fill(MessageWing.color(badge).opacity(0.1)))
+            .contentShape(Rectangle())
+            .onTapGesture { MessageCenter.shared.openApp(badge.source) }
+            .help(L("Открыть ", "Open ") + badge.source.name)
+        }
+        .frame(minWidth: 0, idealWidth: Island.singleWidth - 2 * Island.padding, maxWidth: .infinity)
+    }
+}
+
+/// Иконка мессенджера с цветной точкой в углу.
+struct MessageSourceIcon: View {
+    let badge: MessageBadge
+    var size: CGFloat = MessageWing.icon
+
+    var body: some View {
+        Group {
+            if let icon = badge.source.appIcon {
+                Image(nsImage: icon)
+                    .resizable()
+                    .interpolation(.high)
+            } else {
+                Image(systemName: "bubble.left.fill")
+                    .resizable()
+                    .scaledToFit()
+                    .padding(size * 0.12)
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+        }
+        .frame(width: size, height: size)
+        // Точка в нижнем углу — как зелёная «играет» на обложке музыки; сверху она упиралась в край острова.
+        .overlay(alignment: .bottomTrailing) {
+            Circle()
+                .fill(MessageWing.color(badge))
+                .frame(width: size * 0.56, height: size * 0.56)
+                .overlay(Circle().strokeBorder(.black, lineWidth: 1.5))
+                .offset(x: size * 0.2, y: size * 0.18)
+        }
+        .help(badge.source.name + " · " + (badge.urgent ? L("вам написали лично или упомянули", "a direct message or mention")
+                                                         : L("новые сообщения", "new messages")))
+    }
+}
+
+/// Слева: иконка мессенджера с точкой.
+struct MessageLeadingWing: View {
+    let badge: MessageBadge
+
+    var body: some View {
+        HStack(spacing: 0) {
+            MessageSourceIcon(badge: badge)
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, MessageWing.inset)
+        .frame(width: MessageWing.width, height: 22)
+    }
+}
+
+/// Справа цветом значка: сколько прошло (если включено) или сколько непрочитанных.
+struct MessageTrailingWing: View {
+    let badge: MessageBadge
+    let elapsed: Bool
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Spacer(minLength: 0)
+            TimelineView(.periodic(from: .now, by: 15)) { context in
+                Text(elapsed ? MessageWing.elapsed(since: badge.since, now: context.date)
+                             : (badge.count > 99 ? "99+" : "\(badge.count)"))
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .foregroundStyle(MessageWing.color(badge))
+                    .contentTransition(.numericText())
+                    .animation(.snappy, value: badge.count)
+            }
+        }
+        .padding(.trailing, MessageWing.inset)
+        .frame(width: MessageWing.width, height: 22)
+    }
+}
+
+/// Крылья заняты — маленькая иконка мессенджера с точкой у правого края.
+struct MessageEdgeDot: View {
+    let badge: MessageBadge
+
+    var body: some View {
+        MessageSourceIcon(badge: badge, size: 14)
+            .padding(.trailing, MessageWing.edge - 14 - 2)
+            .allowsHitTesting(false)
+    }
+}
+
 /// Новое сообщение из мессенджера: аватар с иконкой источника, кто и где, текст в две строки,
 /// «Открыть» и крестик. Один вид для всех мессенджеров.
 struct MessageBanner: View {
@@ -504,17 +649,20 @@ struct MessageBanner: View {
     @State private var sensitive = false
     @State private var revealed = false
 
+    /// Звонок, показ экрана, проектор, отошли от Mac: прячем и текст, и кто/где — до нажатия.
+    private var hidden: Bool { sensitive && !revealed }
+
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
-            avatar
+            if hidden { hiddenAvatar } else { avatar }
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
-                    Text(message.sender)
+                    Text(hidden ? L("Новое сообщение", "New message") : message.sender)
                         .font(.system(size: 13, weight: .bold))
                         .lineLimit(1)
                         .layoutPriority(1)
-                    if let channel = message.channel, !channel.isEmpty {
+                    if !hidden, let channel = message.channel, !channel.isEmpty {
                         // Упоминание — «@ Канал», групповой чат — его участники.
                         Text((message.mention ? "@ " : "") + channel)
                             .font(.system(size: 11, weight: .medium))
@@ -536,14 +684,14 @@ struct MessageBanner: View {
                     Text(L("Новое сообщение", "New message"))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Island.secondary)
-                } else if sensitive, !revealed {
+                } else if hidden {
                     Button { revealed = true } label: {
-                        Label(L("Текст скрыт · Показать", "Text hidden · Show"), systemImage: "eye.slash")
+                        Label(L("Скрыто · Показать", "Hidden · Show"), systemImage: "eye.slash")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(Island.tertiary)
                     }
                     .buttonStyle(PressableStyle())
-                    .help(L("Идёт звонок или показ экрана", "A call or screen sharing is in progress"))
+                    .help(L("Идёт звонок, показ экрана или вас нет за компьютером", "A call, screen sharing, or you're away"))
                 } else {
                     Text(message.text)
                         .font(.system(size: 12, weight: .medium))
@@ -583,6 +731,26 @@ struct MessageBanner: View {
             revealed = false
             sensitive = MessagePrivacy.shared.shouldHideContent
         }
+        // Пока остров открыт: начался звонок или показ — спрятать снова. Баннер живёт только
+        // в раскрытом острове, так что проверка раз в 2 с идёт лишь пока на него смотрят.
+        .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in
+            let now = MessagePrivacy.shared.shouldHideContent
+            if now, !sensitive { revealed = false }
+            if now != sensitive { sensitive = now }
+        }
+    }
+
+    /// Вместо аватара — иконка мессенджера: по инициалам и фото понятно, кто пишет.
+    private var hiddenAvatar: some View {
+        ZStack {
+            Circle().fill(Island.fillStrong)
+            if let icon = message.source.appIcon {
+                Image(nsImage: icon).resizable().frame(width: 18, height: 18)
+            } else {
+                Image(systemName: "bubble.left.fill").font(.system(size: 11)).foregroundStyle(Island.secondary)
+            }
+        }
+        .frame(width: 28, height: 28)
     }
 
     @ViewBuilder

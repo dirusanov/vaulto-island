@@ -29,7 +29,7 @@ final class MattermostService: ObservableObject, MessengerProvider {
     /// В Связке ключей есть сессия или токен. Пропадает, когда сервер их отверг.
     @Published private(set) var signedIn = MattermostToken.load() != nil
     /// Адрес сервера для подписи в настройках: «mm.company.ru».
-    var serverHost: String { Self.normalize(AppSettings.shared.mattermostServer)?.host ?? "" }
+    var serverHost: String { server?.host ?? MattermostToken.load().flatMap { Self.normalize($0.server)?.host } ?? "" }
 
     /// Статус «Не беспокоить» в самом Mattermost.
     private(set) var doNotDisturb = false
@@ -40,6 +40,8 @@ final class MattermostService: ObservableObject, MessengerProvider {
     private var loop: Task<Void, Never>?
     private var socket: URLSessionWebSocketTask?
     private var users: [String: (name: String, avatar: NSImage?)] = [:]
+    /// channel id → заглушён ли он у нас.
+    private var muted: [String: Bool] = [:]
     private var wakeObserver: NSObjectProtocol?
     private let session = MattermostService.makeSession(waitsForConnectivity: true)
 
@@ -62,14 +64,20 @@ final class MattermostService: ObservableObject, MessengerProvider {
     /// Запустить или перезапустить по текущим настройкам.
     func restart() {
         stop()
+        muted = [:]
         let settings = AppSettings.shared
-        signedIn = MattermostToken.load() != nil
-        // Не настроено — просто молчим, без тревожных надписей.
-        guard settings.mattermostEnabled,
-              let server = Self.normalize(settings.mattermostServer),
-              let token = MattermostToken.load(), !token.isEmpty else { return }
-        self.server = server
-        self.token = token
+        MattermostToken.dropLegacy()
+        server = nil
+        token = nil
+        let credentials = MattermostToken.load()
+        signedIn = credentials != nil
+        // Адрес — только из Связки ключей, вместе с сессией (см. MattermostCredentials).
+        if let credentials, let server = Self.normalize(credentials.server) {
+            self.server = server
+            self.token = credentials.token
+        }
+        // Не настроено или выключено — просто молчим, без тревожных надписей.
+        guard settings.mattermostEnabled, credentials != nil, server != nil else { return }
         status = .connecting
         loop = Task { [weak self] in await self?.run() }
         if wakeObserver == nil {
@@ -87,7 +95,7 @@ final class MattermostService: ObservableObject, MessengerProvider {
 
     /// Сохранить новую сессию или токен и подключиться.
     func signIn(server: URL, secret: String) {
-        MattermostToken.save(secret)
+        MattermostToken.save(MattermostCredentials(server: server.absoluteString, token: secret))
         AppSettings.shared.mattermostServer = server.absoluteString
         AppSettings.shared.mattermostEnabled = true
         restart()
@@ -104,9 +112,11 @@ final class MattermostService: ObservableObject, MessengerProvider {
         }
         MattermostToken.delete()
         stop()
+        server = nil
         token = nil
         me = nil
         users = [:]
+        muted = [:]
         signedIn = false
     }
 
@@ -134,6 +144,14 @@ final class MattermostService: ObservableObject, MessengerProvider {
         }
     }
 
+    func openApp() {
+        if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: source.appBundleID) {
+            NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
+        } else if let server {
+            NSWorkspace.shared.open(server)
+        }
+    }
+
     // MARK: - Connection
 
     private func run() async {
@@ -147,6 +165,10 @@ final class MattermostService: ObservableObject, MessengerProvider {
                 log("mattermost: unauthorized, signed out")
                 MattermostToken.delete()
                 signedIn = false
+                token = nil
+                me = nil
+                users = [:]
+                MessageCenter.shared.clear(.mattermost)
                 status = .failed(L("Сессия истекла — войдите снова", "Session expired — sign in again"))
                 return
             } catch {
@@ -196,12 +218,23 @@ final class MattermostService: ObservableObject, MessengerProvider {
 
         var announced = false
         while !Task.isCancelled {
-            let frame = try await socket.receive()
+            let frame: URLSessionWebSocketTask.Message
+            do {
+                frame = try await socket.receive()
+            } catch {
+                // Сервер отверг само подключение к сокету (401) — это выход, а не повод повторять.
+                if (socket.response as? HTTPURLResponse)?.statusCode == 401 { throw MattermostError.unauthorized }
+                throw error
+            }
             if !announced {
                 // Первый кадр (`hello`) — сервер принял токен.
                 announced = true
                 status = .connected(username: username)
                 log("mattermost: connected")
+                // Пока соединения не было (сон, сеть), переписки могли прочитать на телефоне,
+                // а каналы — заглушить: событий об этом мы не получили. Сверяем с сервером.
+                muted = [:]
+                Task { [weak self] in await self?.resyncUnread(userID: id) }
             }
             let text: String
             switch frame {
@@ -247,6 +280,18 @@ final class MattermostService: ObservableObject, MessengerProvider {
                let id = post["id"] as? String {
                 MessageCenter.shared.removed(.mattermost, postID: id)
             }
+        case "thread_read_changed":
+            // Прочитали тред (свёрнутые ответы): канал целиком не «просмотрен», поэтому
+            // спрашиваем сервер, что осталось непрочитанным.
+            if let me { Task { [weak self] in await self?.resyncUnread(userID: me.id) } }
+        case "channel_member_updated":
+            if let memberString = data["channelMember"] as? String,
+               let member = try? JSONSerialization.jsonObject(with: Data(memberString.utf8)) as? [String: Any],
+               member["user_id"] as? String == me?.id, let channel = member["channel_id"] as? String {
+                let mutedNow = (member["notify_props"] as? [String: Any])?["mark_unread"] as? String == "mention"
+                muted[channel] = mutedNow
+                if mutedNow { markRead(channel) }
+            }
         case "status_change":
             if data["user_id"] as? String == me?.id { doNotDisturb = data["status"] as? String == "dnd" }
         default:
@@ -272,8 +317,16 @@ final class MattermostService: ObservableObject, MessengerProvider {
             .flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String] } ?? []
         let direct = channelType == "D"
         let group = channelType == "G"
-        let mentioned = mentions.contains(me.id)
-        guard direct || group || mentioned else { return }
+        // В групповых чатах сервер кладёт в `mentions` всех участников — там красное только
+        // при явном @имени. В каналах `mentions` — настоящие упоминания (в т.ч. @channel/@here).
+        let mentioned = group
+            ? Self.mentionsUser(post["message"] as? String ?? "", username: me.username)
+            : mentions.contains(me.id)
+        let kind: ChatMessage.Kind = direct ? .direct : mentioned ? .mention : group ? .group : .channel
+        // Канал или чат заглушён в Mattermost («только упоминания») — молчим, как и он.
+        if kind != .mention, await isMuted(channelID) { return }
+        // Пока ждали ответа, вышли из аккаунта или переподключились — сообщение уже не наше.
+        guard !Task.isCancelled, self.me?.id == me.id, signedIn else { return }
 
         let props = post["props"] as? [String: Any] ?? [:]
         var sender = (props["override_username"] as? String)
@@ -285,9 +338,13 @@ final class MattermostService: ObservableObject, MessengerProvider {
             avatar = known.avatar
         }
 
+        // Обычное сообщение в канале идёт только в синий значок: его текст не нужен и не хранится.
         let fileCount = (post["file_ids"] as? [Any])?.count ?? 0
-        var text = Self.plain(post["message"] as? String ?? "")
-        if text.isEmpty, fileCount > 0 { text = L("📎 Файл", "📎 File") }
+        // Баннеру хватает двух строк: длинный текст не держим в памяти (и не гоняем через регулярки).
+        var text = kind.announced ? Self.plain(String((post["message"] as? String ?? "").prefix(2000))) : ""
+        if text.count > 1000 { text = String(text.prefix(1000)) + "…" }
+        if kind.announced, text.isEmpty, fileCount > 0 { text = L("📎 Файл", "📎 File") }
+        let created = (post["create_at"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) }
 
         let message = ChatMessage(
             source: .mattermost,
@@ -296,19 +353,48 @@ final class MattermostService: ObservableObject, MessengerProvider {
             sender: sender.isEmpty ? L("Сообщение", "Message") : sender,
             channel: direct ? nil : (data["channel_display_name"] as? String),
             text: text,
-            mention: mentioned && !direct,
-            date: Date(),
+            kind: kind,
+            // Время сервера, но не из будущего (часы могут расходиться).
+            date: min(created ?? Date(), Date()),
             avatar: avatar
         )
-        log("mattermost: new \(direct ? "direct" : group ? "group" : "mention") message")
+        log("mattermost: new \(kind.rawValue) message")
         MessageCenter.shared.deliver(message)
 
-        if users[senderID] == nil { await loadUser(senderID, for: message) }
+        if kind.announced, users[senderID] == nil, !Task.isCancelled { await loadUser(senderID, for: message) }
+    }
+
+    /// Для каждой непрочитанной у нас переписки спрашиваем сервер; прочитана — убираем.
+    private func resyncUnread(userID: String) async {
+        for channel in MessageCenter.shared.conversations(of: .mattermost) {
+            // Что было до запроса: если пока ждали ответа, пришло новое — ответ уже устарел.
+            let before = MessageCenter.shared.entry(.mattermost, conversation: channel)
+            guard channel.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }),
+                  let json = try? await api("/api/v4/users/\(userID)/channels/\(channel)/unread") else { continue }
+            let messages = json["msg_count"] as? Int ?? 1
+            let mentions = json["mention_count"] as? Int ?? 1
+            guard messages == 0, mentions == 0,
+                  MessageCenter.shared.entry(.mattermost, conversation: channel) == before else { continue }
+            markRead(channel)
+        }
+    }
+
+    /// Заглушён ли канал (`mark_unread: mention`). Спрашиваем один раз на канал;
+    /// поменяли в Mattermost — придёт `channel_member_updated`.
+    private func isMuted(_ channelID: String) async -> Bool {
+        if let known = muted[channelID] { return known }
+        guard channelID.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }),
+              let json = try? await api("/api/v4/channels/\(channelID)/members/me") else { return false }
+        let value = (json["notify_props"] as? [String: Any])?["mark_unread"] as? String == "mention"
+        muted[channelID] = value
+        return value
     }
 
     /// Имя и аватар отправителя — один раз на человека, потом из кэша.
     private func loadUser(_ id: String, for message: ChatMessage) async {
-        guard let json = try? await api("/api/v4/users/\(id)") else { return }
+        // Id с сервера — в путь API только буквы и цифры.
+        guard id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }),
+              let json = try? await api("/api/v4/users/\(id)") else { return }
         let first = json["first_name"] as? String ?? ""
         let last = json["last_name"] as? String ?? ""
         let full = "\(first) \(last)".trimmingCharacters(in: .whitespaces)
@@ -317,11 +403,15 @@ final class MattermostService: ObservableObject, MessengerProvider {
         if let server, let url = URL(string: server.absoluteString + "/api/v4/users/\(id)/image") {
             var request = URLRequest(url: url)
             request.setValue("Bearer \(token ?? "")", forHTTPHeaderField: "Authorization")
+            // Только картинка и не больше 1 МБ: сервер не должен заставить нас декодировать что угодно.
             if let (data, response) = try? await session.data(for: request),
-               (response as? HTTPURLResponse)?.statusCode == 200 {
+               let http = response as? HTTPURLResponse, http.statusCode == 200,
+               (http.mimeType ?? "").hasPrefix("image/"), data.count <= 1_000_000 {
                 image = NSImage(data: data)
             }
         }
+        // Кэш отправителей не растёт бесконечно: 200 человек с аватарами по ≤ 1 МБ.
+        if users.count >= 200 { users.removeAll() }
         users[id] = (name.isEmpty ? (users[id]?.name ?? "") : name, image)
         var updated = message
         if !name.isEmpty { updated.sender = name }
@@ -355,7 +445,10 @@ final class MattermostService: ObservableObject, MessengerProvider {
         request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
         do {
-            let (data, response) = try await makeSession(waitsForConnectivity: false).data(for: request)
+            let loginSession = makeSession(waitsForConnectivity: false)
+            // Сессия с делегатом живёт, пока её не закроешь: один вход — одна утечка без этого.
+            defer { loginSession.finishTasksAndInvalidate() }
+            let (data, response) = try await loginSession.data(for: request)
             let http = response as? HTTPURLResponse
             if let http, (200..<300).contains(http.statusCode),
                let token = http.value(forHTTPHeaderField: "Token"), !token.isEmpty {
@@ -376,7 +469,7 @@ final class MattermostService: ObservableObject, MessengerProvider {
             if http?.statusCode == 401 {
                 return .failed(L("Неверный логин или пароль", "Wrong login or password"))
             }
-            return .failed((json["message"] as? String) ?? L("Сервер ответил \(http?.statusCode ?? 0)", "Server returned \(http?.statusCode ?? 0)"))
+            return .failed((json["message"] as? String).map { String($0.prefix(200)) } ?? L("Сервер ответил \(http?.statusCode ?? 0)", "Server returned \(http?.statusCode ?? 0)"))
         } catch {
             return .failed(describe(error))
         }
@@ -384,10 +477,17 @@ final class MattermostService: ObservableObject, MessengerProvider {
 
     // MARK: - Helpers
 
+    /// Явное «@имя» в тексте (не часть другого слова и не почта).
+    static func mentionsUser(_ text: String, username: String) -> Bool {
+        guard !username.isEmpty else { return false }
+        let pattern = "(?<![\\w.@])@" + NSRegularExpression.escapedPattern(for: username) + "(?![\\w-])"
+        return text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
     /// «mm.company.ru» → «https://mm.company.ru»; без хвостового слэша.
     /// Только https: по http пароль и сессия шли бы открытым текстом. Исключение — этот же Mac
     /// (localhost), там трафик не выходит в сеть.
-    static func normalize(_ raw: String) -> URL? {
+    nonisolated static func normalize(_ raw: String) -> URL? {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
         if !text.contains("://") { text = "https://" + text }
@@ -466,12 +566,22 @@ enum MattermostError: Error {
 }
 
 /// Personal Access Token в Связке ключей (не в UserDefaults).
+/// Сессия (или токен) вместе с адресом сервера — одной записью в Связке ключей.
+/// Адрес хранится здесь, а не только в настройках: настройки может переписать любая программа
+/// пользователя (`defaults write`), и тогда сессия ушла бы на чужой сервер.
+struct MattermostCredentials: Codable, Equatable {
+    let server: String
+    let token: String
+}
+
 enum MattermostToken {
     /// От bundle id: тестовая копия (`com.vaulto.island.qa`) не трогает сессию настоящего острова.
     private static let service = (Bundle.main.bundleIdentifier ?? "com.vaulto.island") + ".mattermost"
-    private static let account = "personal-access-token"
+    private static let account = "session-v2"
+    /// 0.17.0 хранил токен без адреса — такую запись не используем и удаляем: войти заново.
+    private static let legacyAccount = "personal-access-token"
 
-    static func load() -> String? {
+    static func load() -> MattermostCredentials? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -484,27 +594,42 @@ enum MattermostToken {
         ]
         var item: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-              let data = item as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+              let data = item as? Data,
+              let credentials = try? JSONDecoder().decode(MattermostCredentials.self, from: data),
+              !credentials.token.isEmpty, MattermostService.normalize(credentials.server) != nil else { return nil }
+        return credentials
     }
 
-    static func save(_ token: String) {
+    static func save(_ credentials: MattermostCredentials) {
         delete()
+        guard let data = try? JSONEncoder().encode(credentials) else { return }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
             kSecAttrLabel as String: "Vaulto Island — Mattermost",
-            kSecValueData as String: Data(token.utf8),
+            kSecValueData as String: data,
         ]
         SecItemAdd(query as CFDictionary, nil)
     }
 
     static func delete() {
+        for name in [account, legacyAccount] {
+            let query: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: service,
+                kSecAttrAccount as String: name,
+            ]
+            SecItemDelete(query as CFDictionary)
+        }
+    }
+
+    /// Убрать запись 0.17.0 (токен без адреса), если она осталась.
+    static func dropLegacy() {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
+            kSecAttrAccount as String: legacyAccount,
         ]
         SecItemDelete(query as CFDictionary)
     }

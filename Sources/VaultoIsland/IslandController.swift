@@ -64,14 +64,27 @@ final class IslandController {
             #if DEBUG
             if let login = env["ISLAND_MATTERMOST_LOGIN"] {
                 MattermostService.shared.debugLogin(login)
-            } else {
+            } else if env.keys.allSatisfy({ !$0.hasPrefix("ISLAND_") }) {
                 messages.startAll()
             }
             #else
-            messages.startAll()
+            // Снимки, демо и любые отладочные запуски (ISLAND_*) не подключаются к настоящему
+            // мессенджеру: иначе реальное сообщение попало бы в картинку для README.
+            if env.keys.allSatisfy({ !$0.hasPrefix("ISLAND_") }) { messages.startAll() }
             #endif
         }
         MessagePrivacy.shared.start()
+        #if DEBUG
+        // Отладка: выйти из Mattermost извне (distributed notification com.vaulto.island.debug, cmd = mm-signout).
+        if env["ISLAND_DEBUG_MESSAGES"] != nil {
+            DistributedNotificationCenter.default().addObserver(
+                forName: Notification.Name("com.vaulto.island.debug"), object: nil, queue: .main
+            ) { note in
+                guard note.userInfo?["cmd"] as? String == "mm-signout" else { return }
+                MainActor.assumeIsolated { MattermostService.shared.signOut() }
+            }
+        }
+        #endif
         // Отладка: ISLAND_DEBUG_MEDIA=1 — кнопки плеера можно «нажать» извне
         // (distributed notification com.vaulto.island.debug, userInfo cmd = toggle | next | prev).
         if ProcessInfo.processInfo.environment["ISLAND_DEBUG_MEDIA"] != nil {
@@ -213,7 +226,9 @@ final class IslandController {
             if let every = ProcessInfo.processInfo.environment["ISLAND_SNAPSHOT_EVERY"],
                let seconds = Double(every), seconds > 0 {
                 self.liveSnapshotTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: true) { _ in
-                    Task { @MainActor in self.snapshot(to: "/tmp/island-live.png") }
+                    // Личная временная папка пользователя, а не общий /tmp.
+                    let live = FileManager.default.temporaryDirectory.appendingPathComponent("island-live.png").path
+                    Task { @MainActor in self.snapshot(to: live) }
                 }
             }
         }
@@ -236,6 +251,8 @@ final class IslandController {
         }
         do {
             try data.write(to: URL(fileURLWithPath: path))
+            // Снимок может содержать что угодно с острова — читать его может только владелец.
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
             log("snapshot \(path) \(rep.pixelsWide)x\(rep.pixelsHigh)p")
         } catch {
             log("snapshot write failed: \(error.localizedDescription)")

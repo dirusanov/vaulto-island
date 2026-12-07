@@ -99,6 +99,14 @@ final class AppSettings: ObservableObject {
     @Published var messagesPeek: Bool { didSet { save(messagesPeek, "messagesPeek") } }
     /// Показывать текст сообщения (иначе только «Новое сообщение»).
     @Published var messagesShowText: Bool { didSet { save(messagesShowText, "messagesShowText") } }
+    /// Значок у выреза: выключен / только лично вам (красный) / все сообщения (красный и синий).
+    enum MessageBadgeMode: String, CaseIterable, Identifiable {
+        case off, urgent, all
+        var id: String { rawValue }
+    }
+    @Published var messagesBadge: MessageBadgeMode { didSet { save(messagesBadge.rawValue, "messagesBadge") } }
+    /// Рядом со значком — сколько прошло с самого старого непрочитанного.
+    @Published var messagesElapsed: Bool { didSet { save(messagesElapsed, "messagesElapsed") } }
     // Mattermost. Сессия или токен — в Связке ключей (MattermostToken).
     @Published var mattermostEnabled: Bool { didSet { save(mattermostEnabled, "mattermostEnabled") } }
     @Published var mattermostServer: String { didSet { save(mattermostServer, "mattermostServer") } }
@@ -156,6 +164,8 @@ final class AppSettings: ObservableObject {
         mattermostServer = get("mattermostServer", "")
         messagesPeek = get("messagesPeek", true)
         messagesShowText = get("messagesShowText", true)
+        messagesBadge = MessageBadgeMode(rawValue: get("messagesBadge", "all")) ?? .all
+        messagesElapsed = get("messagesElapsed", true)
     }
 
     /// Earlier builds were "Islet" (`local.islet`) and "Vaulto Islet" (`com.vaulto.islet`);

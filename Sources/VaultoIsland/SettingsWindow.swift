@@ -563,8 +563,21 @@ private struct MessagesPane: View {
             } header: {
                 Text(L("Показ", "Display"))
             } footer: {
-                Text(L("Личные сообщения, групповые чаты и @упоминания. Во время диктовки и встреч остров только подпрыгивает, а пока мессенджер открыт или в нём «Не беспокоить» — молчит.",
-                       "Direct messages, group chats and @mentions. During dictation and meetings the island just bounces; it stays quiet while the messenger is in front or set to Do Not Disturb."))
+                Text(L("Личные сообщения, групповые чаты и @упоминания. Во время диктовки, встреч и звонков остров только подпрыгивает, а пока мессенджер открыт или в нём «Не беспокоить» — молчит.",
+                       "Direct messages, group chats and @mentions. During dictation, meetings and calls the island just bounces; it stays quiet while the messenger is in front or set to Do Not Disturb."))
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                Picker(L("Значок у выреза", "Badge by the notch"), selection: $settings.messagesBadge) {
+                    Text(L("Все сообщения", "All messages")).tag(AppSettings.MessageBadgeMode.all)
+                    Text(L("Только лично мне", "Only to me")).tag(AppSettings.MessageBadgeMode.urgent)
+                    Text(L("Не показывать", "Off")).tag(AppSettings.MessageBadgeMode.off)
+                }
+                Toggle(L("Сколько прошло с сообщения", "Time since the message"), isOn: $settings.messagesElapsed)
+                    .disabled(settings.messagesBadge == .off)
+            } footer: {
+                Text(L("Красный — вам написали лично или упомянули, синий — остальное, включая обычные сообщения в каналах (заглушённые каналы не считаются). Время — с самого старого непрочитанного. Значок пропадает, когда вы прочитаете переписку.",
+                       "Red: a direct message or mention. Blue: everything else, including regular channel messages (muted channels don't count). The time is since the oldest unread one. The badge clears once you read the conversation."))
                     .foregroundStyle(.secondary)
             }
         }

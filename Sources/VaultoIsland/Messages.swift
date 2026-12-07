@@ -41,25 +41,52 @@ enum MessageSource: String, CaseIterable {
 }
 
 struct ChatMessage: Identifiable, Equatable {
+    /// Кому адресовано: от этого зависит цвет значка и показывать ли баннер.
+    enum Kind: String {
+        /// Личная переписка.
+        case direct
+        /// @упоминание в канале или группе.
+        case mention
+        /// Групповой чат без упоминания.
+        case group
+        /// Обычное сообщение в канале — только синий значок, без баннера и раскрытия.
+        case channel
+
+        /// Лично вам — красный значок.
+        var urgent: Bool { self == .direct || self == .mention }
+        /// Баннер и раскрытие острова.
+        var announced: Bool { self != .channel }
+    }
+
     let source: MessageSource
     /// Id сообщения в мессенджере.
     let postID: String
-    /// Переписка (канал, чат): прочитали её — баннер уходит.
+    /// Переписка (канал, чат): прочитали её — баннер и значок уходят.
     let conversationID: String
     var sender: String
     /// Название канала или группы; nil — личная переписка.
     let channel: String?
     let text: String
-    /// Упоминание в канале (а не личное сообщение).
-    let mention: Bool
+    let kind: Kind
     let date: Date
     var avatar: NSImage?
 
     var id: String { source.rawValue + ":" + postID }
+    var mention: Bool { kind == .mention }
 
     static func == (lhs: ChatMessage, rhs: ChatMessage) -> Bool {
         lhs.id == rhs.id && lhs.sender == rhs.sender && (lhs.avatar == nil) == (rhs.avatar == nil)
     }
+}
+
+/// Значок у выреза: красный — лично вам, синий — остальное.
+struct MessageBadge: Equatable {
+    /// Чья иконка в крыле: мессенджер самого старого непрочитанного этого цвета.
+    let source: MessageSource
+    let urgent: Bool
+    let count: Int
+    /// Самое старое непрочитанное этого цвета — «сколько ждёт ответа».
+    let since: Date
 }
 
 /// То, что общий слой просит у мессенджера.
@@ -72,26 +99,63 @@ protocol MessengerProvider: AnyObject {
     func restart()
     /// Открыть сообщение в приложении мессенджера или в браузере.
     func open(_ message: ChatMessage)
+    /// Открыть сам мессенджер (приложение, иначе веб-версию).
+    func openApp()
 }
 
 @MainActor
 final class MessageCenter: ObservableObject {
     static let shared = MessageCenter()
 
+    /// Непрочитанное в одной переписке.
+    struct Unread: Equatable {
+        var urgent = 0
+        var other = 0
+        /// Сколько из них с баннером (всё, кроме обычных сообщений в канале).
+        var announced = 0
+        var firstUrgent: Date?
+        var firstOther: Date?
+    }
+
     /// Последнее сообщение — баннер в раскрытом острове.
     @Published private(set) var latest: ChatMessage?
-    /// Непрочитанные адресованные сообщения: «источник:переписка» → сколько.
-    @Published private(set) var unread: [String: Int] = [:]
+    /// «источник:переписка» → непрочитанное. Только с момента подключения: старые непрочитанные
+    /// мессенджер не пересылает.
+    @Published private(set) var unread: [String: Unread] = [:]
 
-    /// Пришло новое — контроллер острова решает: раскрыть или подпрыгнуть.
+    /// Пришло новое с баннером — контроллер острова решает: раскрыть или подпрыгнуть.
     var onMessage: ((ChatMessage) -> Void)?
 
     private var providers: [MessageSource: MessengerProvider] = [:]
     private var clearTask: Task<Void, Never>?
 
-    var unreadTotal: Int { unread.values.reduce(0, +) }
-    /// Сколько ещё непрочитанных, кроме того, что в баннере.
-    var unreadBesidesLatest: Int { max(0, unreadTotal - (latest == nil ? 0 : 1)) }
+    /// Сколько ещё сообщений с баннером, кроме того, что в баннере.
+    var unreadBesidesLatest: Int {
+        let announced = unread.values.reduce(0) { $0 + $1.announced }
+        return max(0, announced - (latest == nil ? 0 : 1))
+    }
+
+    /// Значок у выреза по настройке: красный важнее синего.
+    func badge(_ mode: AppSettings.MessageBadgeMode) -> MessageBadge? {
+        Self.badge(from: unread, mode: mode)
+    }
+
+    static func badge(from unread: [String: Unread], mode: AppSettings.MessageBadgeMode) -> MessageBadge? {
+        guard mode != .off else { return nil }
+        func source(of key: String) -> MessageSource {
+            MessageSource(rawValue: String(key.prefix { $0 != ":" })) ?? .mattermost
+        }
+        let urgent = unread.values.reduce(0) { $0 + $1.urgent }
+        if urgent > 0, let oldest = unread.filter({ $0.value.firstUrgent != nil })
+            .min(by: { $0.value.firstUrgent! < $1.value.firstUrgent! }) {
+            return MessageBadge(source: source(of: oldest.key), urgent: true, count: urgent, since: oldest.value.firstUrgent!)
+        }
+        guard mode == .all else { return nil }
+        let other = unread.values.reduce(0) { $0 + $1.other }
+        guard other > 0, let oldest = unread.filter({ $0.value.firstOther != nil })
+            .min(by: { $0.value.firstOther! < $1.value.firstOther! }) else { return nil }
+        return MessageBadge(source: source(of: oldest.key), urgent: false, count: other, since: oldest.value.firstOther!)
+    }
 
     func registerAll() {
         register(MattermostService.shared)
@@ -110,14 +174,25 @@ final class MessageCenter: ObservableObject {
     // MARK: - From providers
 
     func deliver(_ message: ChatMessage) {
-        unread[key(message.source, message.conversationID), default: 0] += 1
-        log("messages: \(message.source.rawValue) \(message.channel == nil ? "direct" : message.mention ? "mention" : "group"), unread \(unreadTotal)")
+        var entry = unread[key(message.source, message.conversationID)] ?? Unread()
+        if message.kind.urgent {
+            entry.urgent += 1
+            if entry.firstUrgent == nil { entry.firstUrgent = message.date }
+        } else {
+            entry.other += 1
+            if entry.firstOther == nil { entry.firstOther = message.date }
+        }
+        if message.kind.announced { entry.announced += 1 }
+        unread[key(message.source, message.conversationID)] = entry
+        log("messages: \(message.source.rawValue) \(message.kind.rawValue), unread \(unread.count) conversations")
+
+        guard message.kind.announced else { return }
         latest = message
         onMessage?(message)
         clearTask?.cancel()
         clearTask = Task { [weak self] in
             // Баннер держится, пока переписку не прочитали (в любом клиенте), но не дольше 30 мин:
-            // вернулся к компьютеру — видно, кто писал.
+            // вернулся к компьютеру — видно, кто писал. Значок остаётся до прочтения.
             try? await Task.sleep(for: .seconds(30 * 60))
             guard !Task.isCancelled else { return }
             self?.latest = nil
@@ -132,16 +207,19 @@ final class MessageCenter: ObservableObject {
     func markRead(_ source: MessageSource, conversation: String) {
         guard unread[key(source, conversation)] != nil || latest?.conversationID == conversation else { return }
         unread[key(source, conversation)] = nil
-        log("messages: \(source.rawValue) conversation read, unread \(unreadTotal)")
+        log("messages: \(source.rawValue) conversation read, unread \(unread.count) conversations")
         if latest?.source == source, latest?.conversationID == conversation { dismiss() }
     }
 
     func removed(_ source: MessageSource, postID: String) {
         guard let latest, latest.source == source, latest.postID == postID else { return }
-        if let count = unread[key(source, latest.conversationID)], count > 1 {
-            unread[key(source, latest.conversationID)] = count - 1
-        } else {
-            unread[key(source, latest.conversationID)] = nil
+        let k = key(source, latest.conversationID)
+        if var entry = unread[k] {
+            if latest.kind.urgent { entry.urgent = max(0, entry.urgent - 1) } else { entry.other = max(0, entry.other - 1) }
+            entry.announced = max(0, entry.announced - 1)
+            if entry.urgent == 0 { entry.firstUrgent = nil }
+            if entry.other == 0 { entry.firstOther = nil }
+            unread[k] = entry.urgent + entry.other == 0 ? nil : entry
         }
         dismiss()
     }
@@ -157,6 +235,28 @@ final class MessageCenter: ObservableObject {
     func open(_ message: ChatMessage) {
         provider(for: message.source)?.open(message)
         markRead(message.source, conversation: message.conversationID)
+    }
+
+    /// Открыть мессенджер из полоски непрочитанного.
+    func openApp(_ source: MessageSource) {
+        provider(for: source)?.openApp()
+    }
+
+    /// Крестик на полоске: убрать значок до новых сообщений. В мессенджере ничего не отмечается.
+    func clearAll() {
+        log("messages: badge cleared by user")
+        unread = [:]
+        dismiss()
+    }
+
+    /// Непрочитанное одной переписки (для сверки с сервером).
+    func entry(_ source: MessageSource, conversation: String) -> Unread? {
+        unread[key(source, conversation)]
+    }
+
+    /// Непрочитанные переписки источника — чтобы после переподключения сверить их с сервером.
+    func conversations(of source: MessageSource) -> [String] {
+        unread.keys.filter { $0.hasPrefix(source.rawValue + ":") }.map { String($0.dropFirst(source.rawValue.count + 1)) }
     }
 
     func dismiss() {
@@ -179,17 +279,24 @@ final class MessageCenter: ObservableObject {
     // MARK: - Demo
 
     /// `ISLAND_DEMO_MESSAGES=<сек>`: выдуманное сообщение через столько секунд (по умолчанию 2) —
-    /// для снимков и проверки раскрытия. `ISLAND_DEMO_MESSAGES_TEXT` — свой текст.
+    /// для снимков и проверки раскрытия. `ISLAND_DEMO_MESSAGES_TEXT` — свой текст,
+    /// `ISLAND_DEMO_MESSAGES_KIND=direct|mention|group|channel`, `ISLAND_DEMO_MESSAGES_AGO=<мин>`.
     func loadDemo(after delay: Double = 2) {
+        let env = ProcessInfo.processInfo.environment
+        let kind = env["ISLAND_DEMO_MESSAGES_KIND"].flatMap(ChatMessage.Kind.init) ?? .direct
+        let ago = Double(env["ISLAND_DEMO_MESSAGES_AGO"] ?? "") ?? 0
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(delay))
-            unread["mattermost:demo-2"] = 2
+            let earlier = Date().addingTimeInterval(-ago * 60)
+            unread["mattermost:demo-2"] = kind.urgent
+                ? Unread(urgent: 2, announced: 2, firstUrgent: earlier)
+                : Unread(other: 2, announced: kind.announced ? 2 : 0, firstOther: earlier)
             deliver(ChatMessage(
                 source: .mattermost, postID: "demo", conversationID: "demo",
-                sender: L("Анна Смирнова", "Anna Smith"), channel: nil,
-                text: ProcessInfo.processInfo.environment["ISLAND_DEMO_MESSAGES_TEXT"]
+                sender: L("Анна Смирнова", "Anna Smith"), channel: kind == .direct ? nil : L("Дизайн", "Design"),
+                text: env["ISLAND_DEMO_MESSAGES_TEXT"]
                     ?? L("Глянешь макет до созвона? Скинула ссылку в тред", "Can you check the mockup before the call? Link is in the thread"),
-                mention: false, date: Date(), avatar: nil
+                kind: kind, date: earlier, avatar: nil
             ))
         }
     }
@@ -229,7 +336,21 @@ final class MessagePrivacy {
         #if DEBUG
         if ProcessInfo.processInfo.environment["ISLAND_FORCE_PRIVATE"] != nil { return true }
         #endif
-        return screenLocked || microphoneInUse || frontmostIsFullScreen
+        return screenLocked || userAway || displayMirrored || microphoneInUse || frontmostIsFullScreen
+    }
+
+    /// 5 минут без мыши и клавиатуры — человек отошёл, а остров могут открыть за него.
+    var userAway: Bool {
+        guard let anyInput = CGEventType(rawValue: ~0) else { return false }
+        return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput) > 5 * 60
+    }
+
+    /// Экран дублируется (проектор, AirPlay-повтор) — его видят другие.
+    var displayMirrored: Bool {
+        NSScreen.screens.contains { screen in
+            guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID else { return false }
+            return CGDisplayIsInMirrorSet(id) != 0
+        }
     }
 
     /// Кто-то пишет с микрофона по умолчанию (звонок, запись).

@@ -89,6 +89,10 @@ final class IslandState: ObservableObject {
     @Published var dictation: DictationActivity?
     /// Таймер в крыльях: важнее музыки; встреча из календаря важнее таймера, но не звонящего.
     @Published var timer: TimerWing?
+    /// Непрочитанные сообщения: значок в крыльях (или точкой по краю, если крылья заняты).
+    @Published var messageBadge: MessageBadge?
+    /// Рядом со значком — сколько прошло (шире правое крыло).
+    @Published var messageElapsed = true
     /// Меняется при смене стадии встречи — остров коротко «подпрыгивает».
     @Published var bump = 0
 
@@ -114,11 +118,19 @@ final class IslandState: ObservableObject {
             wings = MeetingWing.width * 2
         } else if playing {
             wings = (IslandWing.width + IslandWing.inset) * 2
+        } else if messageBadge != nil {
+            wings = MessageWing.width * 2
         } else {
             wings = 0
         }
-        return CGSize(width: notchSize.width + wings, height: notchSize.height)
+        // Точка сообщения рядом с занятыми крыльями — своя полоска по краю, симметрично с обеих сторон,
+        // чтобы не прилипать к времени встречи или эквалайзеру.
+        let edge = messageBadge != nil && wingsBusy ? MessageWing.edge * 2 : 0
+        return CGSize(width: notchSize.width + wings + edge, height: notchSize.height)
     }
+
+    /// Крылья заняты чем-то, кроме сообщений.
+    var wingsBusy: Bool { dictation != nil || timerInWings != nil || meeting != nil || playing }
 
     /// Таймер показываем, если нет встречи из календаря — или если он звонит.
     var timerInWings: TimerWing? {
@@ -195,6 +207,9 @@ struct IslandRootView: View {
                     } else if let meeting = state.meeting {
                         MeetingLeadingWing(activity: meeting)
                             .transition(.opacity.combined(with: .scale(scale: 0.6)))
+                    } else if !state.playing, let badge = state.messageBadge {
+                        MessageLeadingWing(badge: badge)
+                            .transition(.opacity.combined(with: .scale(scale: 0.6)))
                     } else {
                         IslandLeadingView()
                     }
@@ -208,6 +223,9 @@ struct IslandRootView: View {
                     } else if let meeting = state.meeting {
                         MeetingTrailingWing(activity: meeting)
                             .transition(.opacity.combined(with: .scale(scale: 0.6)))
+                    } else if !state.playing, let badge = state.messageBadge {
+                        MessageTrailingWing(badge: badge, elapsed: state.messageElapsed)
+                            .transition(.opacity.combined(with: .scale(scale: 0.6)))
                     } else {
                         IslandTrailingView()
                     }
@@ -216,6 +234,14 @@ struct IslandRootView: View {
                 // потом «отыгрывал» назад уже на раскрытом острове, и тот заметно сжимался).
                 .frame(width: state.compactSize.width + (state.hovering ? 10 : 0),
                        height: state.compactSize.height + (state.hovering ? 3 : 0))
+                // Крылья заняты музыкой, встречей, таймером или диктовкой — сообщение точкой по краю,
+                // в своей полоске (см. compactSize). Привязка к рамке острова, а не к крыльям.
+                .overlay(alignment: .trailing) {
+                    if let badge = state.messageBadge, state.wingsBusy {
+                        MessageEdgeDot(badge: badge)
+                            .transition(.opacity.combined(with: .scale(scale: 0.3)))
+                    }
+                }
                 .transition(
                     .asymmetric(
                         insertion: .opacity.animation(.easeIn(duration: 0.2).delay(0.12)),
@@ -308,6 +334,33 @@ final class IslandWindowController {
         CalendarService.shared.$events
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.refreshMeeting() }
+            .store(in: &cancellables)
+
+        // Сообщения: значок по краю. @Published шлёт новое значение до записи, поэтому значок
+        // считаем из того, что пришло в подписку, а не из свойств.
+        Publishers.CombineLatest3(MessageCenter.shared.$unread,
+                                  AppSettings.shared.$messagesBadge,
+                                  AppSettings.shared.$messagesElapsed)
+            // DispatchQueue, а не RunLoop: пока открыто меню, RunLoop.main держит обновления.
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] unread, mode, elapsed in
+                guard let self else { return }
+                let badge = MessageCenter.badge(from: unread, mode: mode)
+                guard badge != self.state.messageBadge || elapsed != self.state.messageElapsed else { return }
+                withAnimation(.spring(response: 0.45, dampingFraction: 0.8)) {
+                    self.state.messageBadge = badge
+                    self.state.messageElapsed = elapsed
+                }
+            }
+            .store(in: &cancellables)
+
+        // Пока на острове личное сообщение — просим систему не показывать окно в записи и трансляции
+        // экрана. Новые macOS могут это игнорировать, поэтому главная защита — MessagePrivacy.
+        MessageCenter.shared.$latest
+            .map { $0 != nil }
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] hasMessage in self?.panel.sharingType = hasMessage ? .none : .readOnly }
             .store(in: &cancellables)
 
         // Таймеры: крылья обновляются сразу после нажатия, а не на следующем тике.

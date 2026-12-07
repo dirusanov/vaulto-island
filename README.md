@@ -9,7 +9,7 @@
 <p align="center">
   <b>Your MacBook notch, finally useful.</b><br>
   A native Dynamic Island for macOS: next meeting countdown, one-click join, music, system stats.<br>
-  Free and open source. No account, no tracking — the only thing it fetches is its own update check.
+  Free and open source. No account, no tracking — it talks only to its update feed and, if you connect one, your own Mattermost server.
 </p>
 
 <p align="center">
@@ -33,7 +33,7 @@
 - **Works with the calendars you already have.** Google, iCloud, Exchange, Outlook — anything added in *System Settings → Internet Accounts*. No OAuth, no Google Cloud project, nothing to sign in to.
 - **Knows 50+ meeting services.** Google Meet, Zoom, Teams, Webex, Slack, Jitsi, Whereby, Around, FaceTime and many more — including regional ones like Yandex Telemost and VK Calls. Zoom and Teams open straight in their apps.
 - **Feels native.** One spring for the whole island, no jumping windows, no overshoot. Clicks next to the island pass through to the menu bar.
-- **Private.** Everything stays on your Mac. The only request the app makes is a daily check for a new version on GitHub — no analytics, no account.
+- **Private.** Everything stays on your Mac. The app checks GitHub for a new version once a day and, only if you sign in to Mattermost, talks to your own Mattermost server — no analytics, no account.
 
 ## What it does
 
@@ -100,6 +100,7 @@
 | 🟢 **Meeting started** | When a meeting begins, the island opens for a few seconds with its name and a *Join* button, and the notch glows for the first minute — hard to miss even deep in work. Adjustable in Settings. |
 | 🔔 **Gentle reminders** | 10 and 5 minutes before (configurable) the island bounces (or peeks for 2.5 s) with a soft trackpad tap — and, if you like, a sound. It never steals focus. |
 | 🪞 **Camera mirror** | Check your hair before the call — right from the notch. The camera runs only while the mirror is visible. |
+| 💬 **Messages** | Sign in to Mattermost (password or token) and direct messages, group chats and @mentions show up in the notch: avatar, sender, the message and *Open*. The island peeks for 3 s — or just bounces during dictation, meetings, calls and full-screen presentations, with the text hidden until you click — and stays silent on the lock screen and screen saver, while Mattermost is in front or you're on Do Not Disturb. Read it anywhere and the banner goes away. |
 | 🎙 **Dictation** | With [Vaulto Note](https://github.com/dirusanov/vaulto-note-mac) (free offline Whisper dictation), the notch shows a red dot, your voice level and a timer while you speak, then a checkmark when the text lands. |
 | 🎵 **Now Playing** | Artwork and equalizer in the notch, full controls when expanded. Click the cover to jump to what's playing — the app, or the exact browser tab (Chrome, Brave, Edge, Arc, Safari…). Some sites ignore next/previous from outside the browser (YouTube on a single video); the island notices and offers to open the tab instead. |
 | 📊 **System** | CPU, memory, free disk; battery appears only when charging or low. |
@@ -171,7 +172,12 @@ Deeper design notes (in Russian): [docs/DEVELOPMENT-NOTES.ru.md](docs/DEVELOPMEN
 
 Vaulto Island never records audio itself. The dictation indicator only listens for state notifications from Vaulto Note.
 
-No analytics, no crash reporting. The only network request Vaulto Island makes itself is the update check: once a day it downloads a small signed feed from GitHub Releases (turn it off in *Settings → General*). Opening a meeting link simply hands it to your browser or the meeting app.
+No analytics, no crash reporting. Vaulto Island makes only two kinds of network requests itself:
+
+- the update check: once a day it downloads a small signed feed from GitHub Releases (turn it off in *Settings → General*);
+- Mattermost, only after you sign in under *Settings → Messages*: one HTTPS connection to **your** server for new messages (plain http is refused, redirects are never followed). Your password is never stored — only the session (or token) in the macOS Keychain; it appears as *VaultoIsland* in Mattermost's active sessions, and *Sign Out* revokes it. Messages stay in memory only: nothing is written to disk or logs. While the mic is in use (a call), a full-screen app is in front, or the screen is locked, a message never pops up by itself and its text stays hidden until you click.
+
+Opening a meeting link simply hands it to your browser or the meeting app.
 
 ## Roadmap
 

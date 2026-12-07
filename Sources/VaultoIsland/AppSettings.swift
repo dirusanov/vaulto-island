@@ -94,6 +94,14 @@ final class AppSettings: ObservableObject {
     @Published var timerWarning: Int { didSet { save(timerWarning, "timerWarning") } }
     /// Звук напоминания о встрече ("none" — без звука).
     @Published var reminderSound: String { didSet { save(reminderSound, "reminderSound") } }
+    // Сообщения из мессенджеров (общее для всех источников).
+    /// Раскрыть остров на 3 секунды (иначе только подпрыгнуть).
+    @Published var messagesPeek: Bool { didSet { save(messagesPeek, "messagesPeek") } }
+    /// Показывать текст сообщения (иначе только «Новое сообщение»).
+    @Published var messagesShowText: Bool { didSet { save(messagesShowText, "messagesShowText") } }
+    // Mattermost. Сессия или токен — в Связке ключей (MattermostToken).
+    @Published var mattermostEnabled: Bool { didSet { save(mattermostEnabled, "mattermostEnabled") } }
+    @Published var mattermostServer: String { didSet { save(mattermostServer, "mattermostServer") } }
     @Published var noiseVolume: Double {
         didSet {
             save(noiseVolume, "noiseVolume")
@@ -144,6 +152,10 @@ final class AppSettings: ObservableObject {
         askNote = get("askNote", true)
         streakSkipsWeekends = get("streakSkipsWeekends", true)
         reminderSound = get("reminderSound", "none")
+        mattermostEnabled = get("mattermostEnabled", false)
+        mattermostServer = get("mattermostServer", "")
+        messagesPeek = get("messagesPeek", true)
+        messagesShowText = get("messagesShowText", true)
     }
 
     /// Earlier builds were "Islet" (`local.islet`) and "Vaulto Islet" (`com.vaulto.islet`);

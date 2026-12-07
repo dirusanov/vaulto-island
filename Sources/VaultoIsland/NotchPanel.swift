@@ -555,7 +555,9 @@ final class IslandWindowController {
             if TimerSounds.shared.isRinging { TimerSounds.shared.stopRinging() }
             closeTask?.cancel(); closeTask = nil
             // Навели на показанный остров — дальше он живёт по обычным правилам наведения.
-            peekTask?.cancel(); peekTask = nil
+            // Но только если курсор на самом острове: раскрываясь, остров мог «задеть» курсор
+            // запасом вокруг — тогда показ досчитывает свои секунды и сворачивается сам.
+            if peekTask != nil, rect.contains(mouse) { peekTask?.cancel(); peekTask = nil }
             guard !state.expanded else { return }
             state.setHovering(true)
             if openTask == nil {

@@ -53,6 +53,25 @@ final class IslandController {
             self?.window.timerFinished(alert)
         }
         TimerService.shared.start()
+        let messages = MessageCenter.shared
+        messages.onMessage = { [weak self] message in
+            self?.presentMessage(message)
+        }
+        messages.registerAll()
+        if let demo = env["ISLAND_DEMO_MESSAGES"] {
+            messages.loadDemo(after: Double(demo) ?? 2)
+        } else {
+            #if DEBUG
+            if let login = env["ISLAND_MATTERMOST_LOGIN"] {
+                MattermostService.shared.debugLogin(login)
+            } else {
+                messages.startAll()
+            }
+            #else
+            messages.startAll()
+            #endif
+        }
+        MessagePrivacy.shared.start()
         // Отладка: ISLAND_DEBUG_MEDIA=1 — кнопки плеера можно «нажать» извне
         // (distributed notification com.vaulto.island.debug, userInfo cmd = toggle | next | prev).
         if ProcessInfo.processInfo.environment["ISLAND_DEBUG_MEDIA"] != nil {
@@ -138,6 +157,31 @@ final class IslandController {
             try? await Task.sleep(for: .seconds(60))
             guard !Task.isCancelled else { return }
             if ReminderCenter.shared.pending?.lead == 0 { ReminderCenter.shared.dismiss() }
+        }
+    }
+
+    /// Новое личное сообщение или упоминание из мессенджера: остров раскрывается на 3 с с баннером.
+    /// Не раскрываем, пока человек диктует или сидит на встрече — только подпрыгиваем.
+    /// Мессенджер на переднем плане или в нём «Не беспокоить» — молчим совсем.
+    func presentMessage(_ message: ChatMessage) {
+        if MessageCenter.shared.shouldStayQuiet(for: message) { log("messages: quiet"); return }
+        let privacy = MessagePrivacy.shared
+        // Экран заблокирован или заставка: остров поверх неё — не показываем ничего.
+        if privacy.screenLocked { log("messages: screen locked, quiet"); return }
+        let now = Date()
+        let busy: Bool = {
+            if case .recording = DictationService.shared.activity { return true }
+            let stage = CalendarService.shared.meetingActivity(at: now)?.stage(at: now)
+            if stage == .live || stage == .ending { return true }
+            // Звонок вне календаря, презентация, показ экрана — текст не должен выскочить сам.
+            return privacy.shouldHideContent
+        }()
+        if AppSettings.shared.messagesPeek, !busy {
+            log("messages: peek")
+            window.peek(seconds: 3)
+        } else {
+            log("messages: nudge")
+            window.nudge()
         }
     }
 

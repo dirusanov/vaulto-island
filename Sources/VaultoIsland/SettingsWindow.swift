@@ -15,7 +15,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let lastTabKey = "islet.settings.lastTab"
 
     enum Pane: Int, CaseIterable {
-        case general, island, calendar, timers, media, dictation, about
+        case general, island, calendar, timers, media, dictation, messages, about
 
         @MainActor var title: String {
             switch self {
@@ -25,6 +25,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             case .timers: return L("Таймеры", "Timers")
             case .media: return L("Музыка", "Media")
             case .dictation: return L("Диктовка", "Dictation")
+            case .messages: return L("Сообщения", "Messages")
             case .about: return L("О программе", "About")
             }
         }
@@ -37,6 +38,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             case .timers: return "timer"
             case .media: return "music.note"
             case .dictation: return "waveform"
+            case .messages: return "bubble.left.and.bubble.right"
             case .about: return "info.circle"
             }
         }
@@ -49,6 +51,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             case .timers: return AnyView(TimersPane())
             case .media: return AnyView(MediaPane())
             case .dictation: return AnyView(DictationPane())
+            case .messages: return AnyView(MessagesPane())
             case .about: return AnyView(AboutPane())
             }
         }
@@ -85,7 +88,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         for pane in Pane.allCases {
             let root = pane.view
                 .environmentObject(AppSettings.shared)
-                .frame(width: 500)
+                // 8 вкладок в тулбаре: при 500 pt последняя («О программе») уезжала за ».
+                .frame(width: 600)
                 .fixedSize(horizontal: false, vertical: true)
             let host = NSHostingController(rootView: SettingsRoot { root })
             host.sizingOptions = [.preferredContentSize]
@@ -542,6 +546,232 @@ private struct DictationPane: View {
         .formStyle(.grouped)
         .scrollDisabled(true)
         .onAppear { installed = VaultoNote.isInstalled }
+    }
+}
+
+/// «Сообщения»: секция на каждый мессенджер, ниже — общее «как показывать».
+/// Новый мессенджер — ещё одна секция вроде `MattermostSection`.
+private struct MessagesPane: View {
+    @EnvironmentObject private var settings: AppSettings
+
+    var body: some View {
+        Form {
+            MattermostSection()
+            Section {
+                Toggle(L("Раскрывать остров на 3 секунды", "Open the island for 3 seconds"), isOn: $settings.messagesPeek)
+                Toggle(L("Показывать текст сообщения", "Show message text"), isOn: $settings.messagesShowText)
+            } header: {
+                Text(L("Показ", "Display"))
+            } footer: {
+                Text(L("Личные сообщения, групповые чаты и @упоминания. Во время диктовки и встреч остров только подпрыгивает, а пока мессенджер открыт или в нём «Не беспокоить» — молчит.",
+                       "Direct messages, group chats and @mentions. During dictation and meetings the island just bounces; it stays quiet while the messenger is in front or set to Do Not Disturb."))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .scrollDisabled(true)
+    }
+}
+
+private struct MattermostSection: View {
+    @EnvironmentObject private var settings: AppSettings
+    @ObservedObject private var service = MattermostService.shared
+
+    @State private var server = AppSettings.shared.mattermostServer
+    @State private var login = ""
+    @State private var password = ""
+    @State private var code = ""
+    @State private var token = ""
+    @State private var useToken = false
+    @State private var needsCode = false
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        Group {
+            if service.signedIn { signedInView } else { signInView }
+        }
+        // Закрыли настройки — пароль и токен не держим в памяти.
+        .onDisappear { password = ""; token = ""; code = "" }
+        .animation(.easeInOut(duration: 0.2), value: service.signedIn)
+        .animation(.easeInOut(duration: 0.2), value: needsCode)
+    }
+
+    // MARK: Вход выполнен
+
+    @ViewBuilder
+    private var signedInView: some View {
+        Section {
+            LabeledContent {
+                Button(L("Выйти", "Sign Out")) { service.signOut() }
+            } label: {
+                HStack(spacing: 10) {
+                    appIcon
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(account)
+                        statusLine.font(.callout)
+                    }
+                }
+            }
+            Toggle(L("Показывать сообщения", "Show messages"), isOn: $settings.mattermostEnabled)
+                .onChange(of: settings.mattermostEnabled) { _, _ in service.restart() }
+        } header: {
+            Text("Mattermost")
+        }
+    }
+
+    private var account: String {
+        if case .connected(let username) = service.status { return "@\(username) · \(service.serverHost)" }
+        return service.serverHost
+    }
+
+    @ViewBuilder
+    private var statusLine: some View {
+        switch service.status {
+        case .off:
+            Text(L("Выключено", "Off")).foregroundStyle(.secondary)
+        case .connecting:
+            Text(L("Подключение…", "Connecting…")).foregroundStyle(.secondary)
+        case .connected:
+            Label(L("Подключено", "Connected"), systemImage: "circle.fill")
+                .labelStyle(StatusDotStyle(color: .green))
+                .foregroundStyle(.secondary)
+        case .failed(let reason):
+            Label(reason, systemImage: "circle.fill")
+                .labelStyle(StatusDotStyle(color: .orange))
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    // MARK: Вход
+
+    @ViewBuilder
+    private var signInView: some View {
+        Section {
+            LabeledContent {
+                EmptyView()
+            } label: {
+                HStack(spacing: 10) {
+                    appIcon
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Mattermost")
+                        Text(L("Войдите, чтобы видеть сообщения в острове", "Sign in to see messages in the island"))
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            TextField(L("Сервер", "Server"), text: $server, prompt: Text("mattermost.company.com"))
+            if useToken {
+                SecureField(L("Токен", "Token"), text: $token, prompt: Text("Personal Access Token"))
+            } else {
+                TextField(L("Логин", "Username"), text: $login, prompt: Text(L("имя или почта", "name or email")))
+                SecureField(L("Пароль", "Password"), text: $password, prompt: Text(L("обязательно", "required")))
+                if needsCode {
+                    TextField(L("Код 2FA", "2FA code"), text: $code, prompt: Text("123456"))
+                }
+            }
+        } footer: {
+            VStack(alignment: .trailing, spacing: 10) {
+                HStack(spacing: 10) {
+                    Button(useToken ? L("Войти по паролю", "Use password") : L("Войти по токену", "Use a token")) {
+                        useToken.toggle(); error = nil
+                    }
+                    .buttonStyle(.link)
+                    Spacer()
+                    if busy { ProgressView().controlSize(.small) }
+                    Button(L("Войти", "Sign In"), action: signIn)
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(busy || !canSubmit)
+                }
+                if let message = error ?? serverHint ?? expiredMessage {
+                    Text(message)
+                        .foregroundStyle(.orange)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Text(useToken
+                     ? L("Токен: Профиль → Безопасность → Personal Access Tokens, если их разрешил администратор.",
+                         "Token: Profile → Security → Personal Access Tokens, if your admin allows them.")
+                     : L("Пароль не сохраняется — в Связке ключей остаётся только сессия. Вход через SSO не поддерживается.",
+                         "Your password isn't stored — only the session, in the Keychain. SSO sign-in isn't supported."))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    /// Адрес введён, но не годится (например, http://) — говорим почему кнопка неактивна.
+    private var serverHint: String? {
+        let trimmed = server.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty, MattermostService.normalize(trimmed) == nil else { return nil }
+        return L("Нужен адрес https:// — по http пароль ушёл бы открытым текстом",
+                 "An https:// address is required — over http your password would travel in clear text")
+    }
+
+    /// Сервер отверг прежнюю сессию — объясняем, почему снова просим войти.
+    private var expiredMessage: String? {
+        if case .failed(let reason) = service.status { return reason }
+        return nil
+    }
+
+    private var appIcon: some View {
+        Group {
+            if let icon = MessageSource.mattermost.appIcon {
+                Image(nsImage: icon).resizable()
+            } else {
+                Image(systemName: "bubble.left.and.bubble.right.fill")
+                    .resizable().scaledToFit().padding(4)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: 32, height: 32)
+    }
+
+    private var canSubmit: Bool {
+        guard MattermostService.normalize(server) != nil else { return false }
+        if useToken { return !token.trimmingCharacters(in: .whitespaces).isEmpty }
+        return !login.isEmpty && !password.isEmpty && (!needsCode || !code.isEmpty)
+    }
+
+    private func signIn() {
+        guard canSubmit, let url = MattermostService.normalize(server) else { return }
+        error = nil
+        server = url.absoluteString
+        if useToken {
+            finish(url, token.trimmingCharacters(in: .whitespacesAndNewlines))
+            return
+        }
+        busy = true
+        Task {
+            let result = await MattermostService.login(server: url, login: login, password: password, code: code)
+            busy = false
+            switch result {
+            case .token(let session):
+                finish(url, session)
+            case .needsCode:
+                needsCode = true
+                error = L("Введите код из приложения 2FA", "Enter the code from your 2FA app")
+            case .failed(let reason):
+                error = reason
+            }
+        }
+    }
+
+    private func finish(_ url: URL, _ secret: String) {
+        password = ""; code = ""; token = ""; needsCode = false
+        service.signIn(server: url, secret: secret)
+    }
+}
+
+/// «● Подключено» — цветная точка и серый текст.
+private struct StatusDotStyle: LabelStyle {
+    let color: Color
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 5) {
+            configuration.icon.font(.system(size: 6)).foregroundStyle(color)
+            configuration.title
+        }
     }
 }
 

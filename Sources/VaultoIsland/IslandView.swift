@@ -211,6 +211,7 @@ struct IslandExpandedView: View {
     @ObservedObject private var dictation = DictationService.shared
     @ObservedObject private var calendar = CalendarService.shared
     @ObservedObject private var timers = TimerService.shared
+    @ObservedObject private var messages = MessageCenter.shared
 
     private var showsPlayer: Bool { settings.mediaPlayer && media.nowPlaying != nil }
 
@@ -243,6 +244,11 @@ struct IslandExpandedView: View {
 
             if let pending = reminders.pending {
                 ReminderBanner(reminder: pending)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+
+            if let message = messages.latest {
+                MessageBanner(message: message, more: messages.unreadBesidesLatest)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
@@ -483,6 +489,142 @@ struct ReminderBanner: View {
         if seconds <= 0 { return L("Встреча идёт", "Meeting in progress") }
         if seconds <= 90 { return L("Начинается", "Starting now") }
         return L("Встреча ", "Meeting ") + Fmt.until(seconds)
+    }
+}
+
+// MARK: - Messages
+
+/// Новое сообщение из мессенджера: аватар с иконкой источника, кто и где, текст в две строки,
+/// «Открыть» и крестик. Один вид для всех мессенджеров.
+struct MessageBanner: View {
+    let message: ChatMessage
+    let more: Int
+    @ObservedObject private var settings = AppSettings.shared
+    /// Идёт звонок, показ экрана или презентация — текст прячем до нажатия.
+    @State private var sensitive = false
+    @State private var revealed = false
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            avatar
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    Text(message.sender)
+                        .font(.system(size: 13, weight: .bold))
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                    if let channel = message.channel, !channel.isEmpty {
+                        // Упоминание — «@ Канал», групповой чат — его участники.
+                        Text((message.mention ? "@ " : "") + channel)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Island.tertiary)
+                            .lineLimit(1)
+                    }
+                    if more > 0 {
+                        Text("+\(more)")
+                            .font(.system(size: 10, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5)
+                            .frame(height: 15)
+                            .background(Capsule().fill(Island.accent))
+                            .help(L("Ещё непрочитанные сообщения", "More unread messages"))
+                    }
+                }
+                if !settings.messagesShowText {
+                    Text(L("Новое сообщение", "New message"))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Island.secondary)
+                } else if sensitive, !revealed {
+                    Button { revealed = true } label: {
+                        Label(L("Текст скрыт · Показать", "Text hidden · Show"), systemImage: "eye.slash")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Island.tertiary)
+                    }
+                    .buttonStyle(PressableStyle())
+                    .help(L("Идёт звонок или показ экрана", "A call or screen sharing is in progress"))
+                } else {
+                    Text(message.text)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Island.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            Spacer(minLength: 6)
+
+            Button { MessageCenter.shared.open(message) } label: {
+                Text(L("Открыть", "Open"))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 11)
+                    .frame(height: 26)
+                    .background(Capsule().fill(Island.accent))
+                    .fixedSize()
+            }
+            .buttonStyle(PressableStyle())
+            CloseButton(help: L("Скрыть", "Dismiss")) { MessageCenter.shared.dismiss() }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(RoundedRectangle(cornerRadius: Island.cardRadius, style: .continuous).fill(Island.accent.opacity(0.16)))
+        .overlay {
+            RoundedRectangle(cornerRadius: Island.cardRadius, style: .continuous)
+                .strokeBorder(Island.accent.opacity(0.35), lineWidth: 1)
+        }
+        // Остров меряется по «идеальной» ширине: без этого длинное сообщение тянуло его
+        // на весь экран одной строкой. Так текст переносится, а баннер равен ширине острова.
+        .frame(minWidth: 0, idealWidth: Island.singleWidth - 2 * Island.padding, maxWidth: .infinity)
+        // Проверяем, когда баннер показался (остров раскрылся) и когда пришло новое сообщение.
+        .onAppear { sensitive = MessagePrivacy.shared.shouldHideContent }
+        .onChange(of: message.id) { _, _ in
+            revealed = false
+            sensitive = MessagePrivacy.shared.shouldHideContent
+        }
+    }
+
+    @ViewBuilder
+    private var avatar: some View {
+        Group {
+            if let image = message.avatar {
+                Image(nsImage: image).resizable().scaledToFill()
+            } else {
+                ZStack {
+                    Circle().fill(Island.fillStrong)
+                    Text(initials)
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(Island.primary)
+                }
+            }
+        }
+        .frame(width: 28, height: 28)
+        .clipShape(Circle())
+        .overlay(alignment: .bottomTrailing) {
+            // Откуда сообщение: иконка приложения мессенджера, если оно установлено.
+            Group {
+                if let icon = message.source.appIcon {
+                    Image(nsImage: icon)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: 15, height: 15)
+                } else {
+                    Image(systemName: "bubble.left.fill")
+                        .font(.system(size: 6.5, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 12, height: 12)
+                        .background(Circle().fill(Island.accent))
+                        .overlay(Circle().strokeBorder(.black, lineWidth: 1.5))
+                }
+            }
+            .offset(x: 4, y: 4)
+        }
+    }
+
+    private var initials: String {
+        let parts = message.sender.split(separator: " ").prefix(2)
+        return parts.compactMap { $0.first.map(String.init) }.joined().uppercased()
     }
 }
 

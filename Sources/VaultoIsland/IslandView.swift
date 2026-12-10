@@ -247,13 +247,17 @@ struct IslandExpandedView: View {
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
+            // Баннер — самое свежее личное. Под ним (или вместо него) — последние непрочитанные
+            // переписки строками, как в боковой панели мессенджера.
+            let listRows = settings.messagesBadge == .off ? []
+                : messages.previews(excluding: messages.latest, limit: messages.latest == nil ? 3 : 2)
             if let message = messages.latest {
-                MessageBanner(message: message, more: messages.unreadBesidesLatest)
+                MessageBanner(message: message, more: listRows.isEmpty ? messages.unreadBesidesLatest : 0)
                     .transition(.opacity.combined(with: .move(edge: .top)))
-            } else if let badge = messages.badge(settings.messagesBadge) {
-                // Баннера нет (каналы, закрыли крестиком, прошло 30 мин), а значок горит —
-                // объясняем, что это, и даём открыть мессенджер или убрать значок.
-                MessagesStrip(badge: badge)
+            }
+            if !listRows.isEmpty {
+                MessagesList(rows: listRows,
+                             more: messages.moreConversations(shown: listRows.count, banner: messages.latest))
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
@@ -521,38 +525,113 @@ enum MessageWing {
     }
 }
 
-/// Полоска в раскрытом острове: «Вам написали · 2  12м  ×». Нажатие — открыть мессенджер,
-/// крестик — убрать значок до новых сообщений (в самом мессенджере ничего не меняется).
-struct MessagesStrip: View {
-    let badge: MessageBadge
+/// Последние непрочитанные переписки строками: «● # Канал   Борис: текст…   12м».
+/// Нажатие — открыть это сообщение в мессенджере; × — убрать значок и список до новых сообщений.
+struct MessagesList: View {
+    let rows: [ChatMessage]
+    let more: Int
+    @ObservedObject private var settings = AppSettings.shared
+    @State private var sensitive = false
+    @State private var revealed = false
+
+    private var hidden: Bool { sensitive && !revealed }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 15)) { context in
-            HStack(spacing: 9) {
-                MessageSourceIcon(badge: badge, size: 18)
-                Text((badge.urgent ? L("Вам написали", "For you") : L("Новые сообщения", "New messages")) + " · \(badge.count)")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Island.secondary)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Text(MessageWing.elapsed(since: badge.since, now: context.date))
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(MessageWing.color(badge))
-                    .fixedSize()
-                SmallIcon("xmark", help: L("Убрать значок до новых сообщений", "Hide the badge until new messages")) {
-                    MessageCenter.shared.clearAll()
+            VStack(alignment: .leading, spacing: 0) {
+                if hidden {
+                    hiddenRow
+                } else {
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, message in
+                        row(message, now: context.date, first: index == 0)
+                    }
+                }
+                if more > 0, !hidden {
+                    Text(Lplural(more, ru: "ещё \(more) переписка", "ещё \(more) переписки", "ещё \(more) переписок",
+                                 en: "\(more) more conversation", "\(more) more conversations"))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Island.tertiary)
+                        .padding(.leading, 26)
+                        .padding(.vertical, 5)
                 }
             }
             .padding(.horizontal, 10)
-            .frame(height: 30)
-            .background(RoundedRectangle(cornerRadius: Island.cardRadius, style: .continuous)
-                .fill(MessageWing.color(badge).opacity(0.1)))
-            .contentShape(Rectangle())
-            .onTapGesture { MessageCenter.shared.openApp(badge.source) }
-            .help(L("Открыть ", "Open ") + badge.source.name)
+            .padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: Island.cardRadius, style: .continuous).fill(Island.fill))
+            .overlay {
+                RoundedRectangle(cornerRadius: Island.cardRadius, style: .continuous)
+                    .strokeBorder(Island.hairline, lineWidth: 1)
+            }
         }
         .frame(minWidth: 0, idealWidth: Island.singleWidth - 2 * Island.padding, maxWidth: .infinity)
+        .onAppear { sensitive = MessagePrivacy.shared.shouldHideContent }
+        .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in
+            let now = MessagePrivacy.shared.shouldHideContent
+            if now, !sensitive { revealed = false }
+            if now != sensitive { sensitive = now }
+        }
+    }
+
+    private func row(_ message: ChatMessage, now: Date, first: Bool) -> some View {
+        HStack(spacing: 9) {
+            Circle()
+                .fill(message.kind.urgent ? MessageWing.red : Island.accent)
+                .frame(width: 7, height: 7)
+                .frame(width: 16)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(message.channel.map { $0.hasPrefix("@") ? $0 : "# " + $0 } ?? message.sender)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Island.primary)
+                    .lineLimit(1)
+                Text(subtitle(message))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Island.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 6)
+            Text(MessageWing.elapsed(since: message.date, now: now))
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(Island.tertiary)
+                .fixedSize()
+            if first {
+                SmallIcon("xmark", help: L("Убрать значок и список до новых сообщений", "Clear the badge and list until new messages")) {
+                    MessageCenter.shared.clearAll()
+                }
+            } else {
+                Color.clear.frame(width: 22, height: 22)
+            }
+        }
+        .frame(height: 36)
+        .contentShape(Rectangle())
+        .onTapGesture { MessageCenter.shared.open(message) }
+        .help(L("Открыть в ", "Open in ") + message.source.name)
+    }
+
+    /// «Борис: текст» в канале, просто текст в личке; без текста — только кто.
+    private func subtitle(_ message: ChatMessage) -> String {
+        guard settings.messagesShowText else {
+            return message.channel == nil ? L("Новое сообщение", "New message") : message.sender
+        }
+        return message.channel == nil ? message.text : message.sender + ": " + message.text
+    }
+
+    private var hiddenRow: some View {
+        HStack(spacing: 9) {
+            Image(systemName: "eye.slash")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Island.tertiary)
+                .frame(width: 16)
+            Button { revealed = true } label: {
+                Text(L("Новые сообщения · Скрыто · Показать", "New messages · Hidden · Show"))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Island.secondary)
+            }
+            .buttonStyle(PressableStyle())
+            .help(L("Идёт звонок, показ экрана или вас нет за компьютером", "A call, screen sharing, or you're away"))
+            Spacer(minLength: 6)
+        }
+        .frame(height: 34)
     }
 }
 
@@ -1570,11 +1649,14 @@ struct PlayerColumn: View {
                 }
 
                 HStack(spacing: 22) {
-                    control("backward.fill", size: 14) { media.previousTrack() }
+                    control("backward.fill", size: 14, dimmed: media.skipUnsupported) { media.previousTrack() }
                     control(now.playing ? "pause.fill" : "play.fill", size: 20) { media.togglePlayPause() }
                         .contentTransition(.symbolEffect(.replace))
-                    control("forward.fill", size: 14) { media.nextTrack() }
+                    control("forward.fill", size: 14, dimmed: media.skipUnsupported) { media.nextTrack() }
                 }
+                .help(media.skipUnsupported
+                      ? L("Этот плеер не переключает треки извне — стрелки откроют вкладку", "This player can't skip from outside — arrows open the tab")
+                      : "")
                 .frame(maxWidth: .infinity)
             }
             .padding(12)
@@ -1707,11 +1789,11 @@ struct PlayerColumn: View {
             ?? L("Играет в другом приложении", "Playing in another app")
     }
 
-    private func control(_ symbol: String, size: CGFloat, action: @escaping () -> Void) -> some View {
+    private func control(_ symbol: String, size: CGFloat, dimmed: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: size, weight: .semibold))
-                .foregroundStyle(Island.primary)
+                .foregroundStyle(dimmed ? Island.tertiary.opacity(0.6) : Island.primary)
                 .frame(width: 34, height: 26)
         }
         .buttonStyle(PressableStyle())

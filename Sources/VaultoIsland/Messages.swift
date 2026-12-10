@@ -123,6 +123,11 @@ final class MessageCenter: ObservableObject {
     /// мессенджер не пересылает.
     @Published private(set) var unread: [String: Unread] = [:]
 
+    /// Последнее непрочитанное сообщение каждой переписки, новые сверху — список в раскрытом острове.
+    /// Только в памяти: не больше `recentLimit` переписок, текст уже обрезан источником.
+    @Published private(set) var recent: [ChatMessage] = []
+    static let recentLimit = 10
+
     /// Пришло новое с баннером — контроллер острова решает: раскрыть или подпрыгнуть.
     var onMessage: ((ChatMessage) -> Void)?
 
@@ -184,6 +189,9 @@ final class MessageCenter: ObservableObject {
         }
         if message.kind.announced { entry.announced += 1 }
         unread[key(message.source, message.conversationID)] = entry
+        recent.removeAll { $0.source == message.source && $0.conversationID == message.conversationID }
+        recent.insert(message, at: 0)
+        if recent.count > Self.recentLimit { recent.removeLast(recent.count - Self.recentLimit) }
         log("messages: \(message.source.rawValue) \(message.kind.rawValue), unread \(unread.count) conversations")
 
         guard message.kind.announced else { return }
@@ -202,16 +210,19 @@ final class MessageCenter: ObservableObject {
     /// Догрузились имя или аватар отправителя.
     func update(_ message: ChatMessage) {
         if latest?.id == message.id { latest = message }
+        if let index = recent.firstIndex(where: { $0.id == message.id }) { recent[index] = message }
     }
 
     func markRead(_ source: MessageSource, conversation: String) {
         guard unread[key(source, conversation)] != nil || latest?.conversationID == conversation else { return }
         unread[key(source, conversation)] = nil
+        recent.removeAll { $0.source == source && $0.conversationID == conversation }
         log("messages: \(source.rawValue) conversation read, unread \(unread.count) conversations")
         if latest?.source == source, latest?.conversationID == conversation { dismiss() }
     }
 
     func removed(_ source: MessageSource, postID: String) {
+        recent.removeAll { $0.source == source && $0.postID == postID }
         guard let latest, latest.source == source, latest.postID == postID else { return }
         let k = key(source, latest.conversationID)
         if var entry = unread[k] {
@@ -227,6 +238,7 @@ final class MessageCenter: ObservableObject {
     /// Источник отключился или вышел из аккаунта — его сообщения больше не показываем.
     func clear(_ source: MessageSource) {
         unread = unread.filter { !$0.key.hasPrefix(source.rawValue + ":") }
+        recent.removeAll { $0.source == source }
         if latest?.source == source { dismiss() }
     }
 
@@ -246,7 +258,20 @@ final class MessageCenter: ObservableObject {
     func clearAll() {
         log("messages: badge cleared by user")
         unread = [:]
+        recent = []
         dismiss()
+    }
+
+    /// Строки списка: последние переписки, кроме той, что уже в баннере.
+    func previews(excluding banner: ChatMessage?, limit: Int) -> [ChatMessage] {
+        Array(recent.filter { $0.id != banner?.id && !($0.source == banner?.source && $0.conversationID == banner?.conversationID) }
+            .sorted { $0.date > $1.date }
+            .prefix(limit))
+    }
+
+    /// Сколько непрочитанных переписок не поместилось в список.
+    func moreConversations(shown: Int, banner: ChatMessage?) -> Int {
+        max(0, unread.count - shown - (banner == nil ? 0 : 1))
     }
 
     /// Непрочитанное одной переписки (для сверки с сервером).
@@ -288,9 +313,15 @@ final class MessageCenter: ObservableObject {
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(delay))
             let earlier = Date().addingTimeInterval(-ago * 60)
-            unread["mattermost:demo-2"] = kind.urgent
-                ? Unread(urgent: 2, announced: 2, firstUrgent: earlier)
-                : Unread(other: 2, announced: kind.announced ? 2 : 0, firstOther: earlier)
+            // Ещё две переписки в каналах — чтобы было видно список непрочитанного.
+            for (n, (channel, sender, text, minutes)) in [
+                (L("Разработка", "Engineering"), L("Борис", "Bob"), L("Глянь PR до релиза, там миграция", "Can you look at the PR before release? There's a migration"), 26.0),
+                (L("Общий", "General"), L("Мария", "Mary"), L("Кто сегодня на обед в 13:00?", "Lunch at 1 pm, anyone?"), 4.0),
+            ].enumerated() {
+                deliver(ChatMessage(source: .mattermost, postID: "demo-c\(n)", conversationID: "demo-c\(n)",
+                                    sender: sender, channel: channel, text: text, kind: .channel,
+                                    date: Date().addingTimeInterval(-minutes * 60), avatar: nil))
+            }
             deliver(ChatMessage(
                 source: .mattermost, postID: "demo", conversationID: "demo",
                 sender: L("Анна Смирнова", "Anna Smith"), channel: kind == .direct ? nil : L("Дизайн", "Design"),

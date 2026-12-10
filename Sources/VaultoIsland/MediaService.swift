@@ -79,6 +79,13 @@ final class MediaService: ObservableObject {
     private var lastPlayersProbe: Date = .distantPast
     private var playersProbeRunning = false
     private var artworkRequested: Set<String> = []
+    /// Когда выбранный плеер встал на паузу (или пропал). Chromium ещё ~10–20 с после паузы
+    /// держит звуковой вывод открытым — по звуку «играет соседняя вкладка» решаем только позже.
+    private var electedPausedAt: Date?
+    static let lingerGrace: TimeInterval = 25
+    /// Трек, на котором плеер ответил «не умею» на «вперёд/назад» (одиночное видео YouTube).
+    @Published private(set) var skipUnsupportedID: String?
+    var skipUnsupported: Bool { skipUnsupportedID != nil && skipUnsupportedID == nowPlaying?.id }
 
     func start() {
         reapStaleAdapters()
@@ -209,6 +216,10 @@ final class MediaService: ObservableObject {
             Task { @MainActor in
                 let status = proc.terminationStatus
                 log("media: send \(commandID) → \(status)\(status == 0 ? "" : " (команда не поддерживается плеером)")")
+                // «Вперёд/назад» не поддерживаются (одиночное видео YouTube) — стрелки бледнеют
+                // для этого трека, нажатие открывает вкладку.
+                if status != 0, commandID == 4 || commandID == 5 { self.skipUnsupportedID = self.nowPlaying?.id }
+                if status == 0, commandID == 4 || commandID == 5 { self.skipUnsupportedID = nil }
             }
         }
     }
@@ -221,8 +232,15 @@ final class MediaService: ObservableObject {
         // (так делает Яндекс Музыка), «Играть» уходит другой вкладке — например, YouTube.
         if let card = nowPlaying, !card.playing, Self.isBrowser(card) { verifyResume(card) }
     }
-    func nextTrack() { if !revealInstead() { sendChecked(4) } }
-    func previousTrack() { if !revealInstead() { sendChecked(5) } }
+    func nextTrack() { if !revealInstead(), !revealIfSkipUnsupported() { sendChecked(4) } }
+    func previousTrack() { if !revealInstead(), !revealIfSkipUnsupported() { sendChecked(5) } }
+
+    /// Плеер уже сказал, что не переключает треки, — не притворяемся: открываем источник.
+    private func revealIfSkipUnsupported() -> Bool {
+        guard skipUnsupported, let now = nowPlaying else { return false }
+        MediaSource.reveal(now)
+        return true
+    }
 
     /// Медиакоманды macOS доставляет только выбранному плееру: адресная отправка
     /// (`MRMediaRemoteSendCommandToPlayer/ToApp`) возвращает успех, но не-выбранное
@@ -377,9 +395,23 @@ final class MediaService: ObservableObject {
             // переключилась на следующее видео» от «две вкладки играют разом» по данным macOS
             // нельзя, а фантом хуже: на паузе остров показывал прошлое видео YouTube или прошлый
             // трек Яндекс Музыки, и «Играть» открывал вкладку вместо команды.
-            if let previous = elected, Self.owner(previous) == Self.owner(next) {
+            // Новый трек в приложении: из памяти этого приложения остаётся только трек, который
+            // играл прямо перед ним (он может звучать в соседней вкладке). Всё более старое —
+            // фантомы: так на паузе YouTube выскакивало давно выключенное видео из другой вкладки,
+            // особенно если перед этим сессия пустела (previous == nil и чистить было нечего).
+            let owner = Self.owner(next)
+            if let previous = elected, Self.owner(previous) == owner, previous.title == next.title {
+                // Тот же трек, сменились только исполнитель/альбом: Chromium в момент переключения
+                // вкладок присылает «склейку» — название нового трека с исполнителем старого.
+                // Это не отдельный трек и не кандидат.
                 heardPlaying[previous.id] = nil
-                if Self.trace { log("media: «\(previous.title)» сменился в той же сессии — не кандидат") }
+            } else {
+                let keep = elected.flatMap { Self.owner($0) == owner && $0.playing ? $0.id : nil }
+                let before = heardPlaying.count
+                heardPlaying = heardPlaying.filter { Self.owner($0.value) != owner || $0.key == keep || $0.key == next.id }
+                if Self.trace, heardPlaying.count != before {
+                    log("media: новый трек в \(owner) — убрал \(before - heardPlaying.count) старых кандидатов")
+                }
             }
         }
 
@@ -405,6 +437,11 @@ final class MediaService: ObservableObject {
         var updated = next
         if sameTrack { updated.artwork = elected?.artwork }
         if updated.artwork == nil { updated.artwork = heardPlaying[next.id]?.artwork }
+        if updated.playing {
+            electedPausedAt = nil
+        } else if elected?.playing != false || !sameTrack {
+            electedPausedAt = Date()
+        }
         elected = updated
         remember(updated)
         // На паузе выбранного решение ждёт свежий список сессий (~30 мс): иначе на экран
@@ -576,9 +613,10 @@ final class MediaService: ObservableObject {
                 shown = track
                 newSource = .otherApp
                 fetchArtwork(for: track)
-            } else if let tab = heardPlaying.values
+            } else if now.timeIntervalSince(electedPausedAt ?? .distantPast) >= Self.lingerGrace,
+                      let tab = heardPlaying.values
                           .filter({ track in
-                              track.id != elected?.id && !hiddenIDs.contains(track.id)
+                              track.id != elected?.id && track.title != elected?.title && !hiddenIDs.contains(track.id)
                                   && AudioActivity.isOutputting(outputs, pid: track.pid,
                                                                 bundleIDs: [track.bundleID, track.parentBundleID ?? ""])
                           })
@@ -632,6 +670,7 @@ final class MediaService: ObservableObject {
                 staleSince = nil
                 if elected != nil {
                     elected = nil
+                    electedPausedAt = Date()
                     resolve(reason: "пустой payload дольше 4 с")
                 }
             }

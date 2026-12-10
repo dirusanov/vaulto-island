@@ -43,7 +43,12 @@ final class MattermostService: ObservableObject, MessengerProvider {
     /// channel id → заглушён ли он у нас.
     private var muted: [String: Bool] = [:]
     private var wakeObserver: NSObjectProtocol?
-    private let session = MattermostService.makeSession(waitsForConnectivity: true)
+    private var deactivateObserver: NSObjectProtocol?
+    /// Пока горит значок — раз в минуту сверяем непрочитанное с сервером: событие «прочитано»
+    /// приходит не всегда (новое сообщение в уже открытом канале, ответы в тредах).
+    private var resyncTimer: Timer?
+    // Не ждём сеть бесконечно: нет сети — ошибка сразу, цикл переподключится сам.
+    private let session = MattermostService.makeSession(waitsForConnectivity: false)
 
     /// Без кэша и cookies на диске, без перенаправлений (иначе сессия могла бы уйти на чужой адрес),
     /// с понятным User-Agent — в Mattermost «Active Sessions» видно, что это Vaulto Island.
@@ -91,6 +96,33 @@ final class MattermostService: ObservableObject, MessengerProvider {
                 }
             }
         }
+        if deactivateObserver == nil {
+            // Ушли из Mattermost — скорее всего, прочитали: сразу сверяем список с сервером.
+            deactivateObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didDeactivateApplicationNotification, object: nil, queue: .main
+            ) { note in
+                let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                guard app?.bundleIdentifier == MessageSource.mattermost.appBundleID else { return }
+                MainActor.assumeIsolated { MattermostService.shared.resyncNow(reason: "left Mattermost") }
+            }
+        }
+        if resyncTimer == nil {
+            let timer = Timer(timeInterval: 60, repeats: true) { _ in
+                MainActor.assumeIsolated { MattermostService.shared.resyncNow(reason: "periodic") }
+            }
+            timer.tolerance = 10
+            RunLoop.main.add(timer, forMode: .common)
+            resyncTimer = timer
+        }
+    }
+
+    /// Сверить непрочитанное с сервером, если есть что сверять и мы подключены.
+    func resyncNow(reason: String) {
+        guard case .connected = status, let me,
+              !MessageCenter.shared.conversations(of: .mattermost).isEmpty else { return }
+        log("mattermost: resync (\(reason))")
+        let id = me.id
+        Task { [weak self] in await self?.resyncUnread(userID: id) }
     }
 
     /// Сохранить новую сессию или токен и подключиться.
@@ -174,7 +206,9 @@ final class MattermostService: ObservableObject, MessengerProvider {
             } catch {
                 if Task.isCancelled { return }
                 status = .failed(Self.describe(error))
-                log("mattermost: \(error.localizedDescription); retry in \(Int(backoff)) s")
+                // MattermostError — по имени (noResponse, http(502)…), сетевые — текстом системы.
+                let reason = error is MattermostError ? String(describing: error) : error.localizedDescription
+                log("mattermost: \(reason); retry in \(Int(backoff)) s")
             }
             try? await Task.sleep(for: .seconds(backoff))
             backoff = min(backoff * 2, 60)
@@ -188,6 +222,7 @@ final class MattermostService: ObservableObject, MessengerProvider {
             throw MattermostError.badResponse
         }
         me = (id, username)
+        log("mattermost: profile ok")
         if let statusJSON = try? await api("/api/v4/users/me/status") {
             doNotDisturb = statusJSON["status"] as? String == "dnd"
         }
@@ -204,6 +239,24 @@ final class MattermostService: ObservableObject, MessengerProvider {
         self.socket = socket
         socket.resume()
         defer { socket.cancel(with: .goingAway, reason: nil) }
+        // Сервер может не принять сессию из заголовка сокета и молча ждать авторизации внутри
+        // соединения — как делают официальные клиенты. Отправляем её всегда: если сессия уже
+        // принята, сервер просто ответит OK.
+        let challenge: [String: Any] = ["seq": 1, "action": "authentication_challenge", "data": ["token": token ?? ""]]
+        if let data = try? JSONSerialization.data(withJSONObject: challenge), let json = String(data: data, encoding: .utf8) {
+            try? await socket.send(.string(json))
+        }
+        log("mattermost: socket open, waiting for the server")
+
+        // Ни одного кадра за 20 с — сервер не отвечает: закрываем и переподключаемся,
+        // а не висим в «Подключение…».
+        var announced = false
+        let watchdog = Task { [weak socket] in
+            try? await Task.sleep(for: .seconds(20))
+            guard !Task.isCancelled else { return }
+            socket?.cancel(with: .goingAway, reason: nil)
+        }
+        defer { watchdog.cancel() }
 
         let pinger = Task { [weak socket] in
             while !Task.isCancelled {
@@ -216,7 +269,6 @@ final class MattermostService: ObservableObject, MessengerProvider {
         }
         defer { pinger.cancel() }
 
-        var announced = false
         while !Task.isCancelled {
             let frame: URLSessionWebSocketTask.Message
             do {
@@ -224,17 +276,8 @@ final class MattermostService: ObservableObject, MessengerProvider {
             } catch {
                 // Сервер отверг само подключение к сокету (401) — это выход, а не повод повторять.
                 if (socket.response as? HTTPURLResponse)?.statusCode == 401 { throw MattermostError.unauthorized }
+                if !announced { throw MattermostError.noResponse }
                 throw error
-            }
-            if !announced {
-                // Первый кадр (`hello`) — сервер принял токен.
-                announced = true
-                status = .connected(username: username)
-                log("mattermost: connected")
-                // Пока соединения не было (сон, сеть), переписки могли прочитать на телефоне,
-                // а каналы — заглушить: событий об этом мы не получили. Сверяем с сервером.
-                muted = [:]
-                Task { [weak self] in await self?.resyncUnread(userID: id) }
             }
             let text: String
             switch frame {
@@ -244,6 +287,24 @@ final class MattermostService: ObservableObject, MessengerProvider {
             }
             guard let data = text.data(using: .utf8),
                   let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+            // Ответ на авторизацию: FAIL — сессия не принята.
+            if event["seq_reply"] as? Int == 1 {
+                let ok = event["status"] as? String == "OK"
+                log("mattermost: auth reply \(ok ? "OK" : "FAIL")")
+                if !ok { throw MattermostError.unauthorized }
+            }
+            if !announced {
+                // Первый кадр (`hello` или ответ на авторизацию) — сервер принял сессию.
+                announced = true
+                watchdog.cancel()
+                log("mattermost: first frame \((event["event"] as? String) ?? "reply")")
+                status = .connected(username: username)
+                log("mattermost: connected")
+                // Пока соединения не было (сон, сеть), переписки могли прочитать на телефоне,
+                // а каналы — заглушить: событий об этом мы не получили. Сверяем с сервером.
+                muted = [:]
+                Task { [weak self] in await self?.resyncUnread(userID: id) }
+            }
             await handle(event)
         }
     }
@@ -267,6 +328,12 @@ final class MattermostService: ObservableObject, MessengerProvider {
     private func handle(_ event: [String: Any]) async {
         let name = event["event"] as? String ?? ""
         let data = event["data"] as? [String: Any] ?? [:]
+        // Только название события, без содержимого: чтобы было видно, что сервер присылает
+        // при чтении (channel_viewed, multiple_channels_viewed, thread_read_changed…).
+        if ["channel_viewed", "multiple_channels_viewed", "thread_read_changed", "post_unread",
+            "post_deleted", "channel_member_updated", "posted"].contains(name) {
+            log("mattermost: event \(name)")
+        }
         switch name {
         case "posted":
             await posted(data)
@@ -338,12 +405,13 @@ final class MattermostService: ObservableObject, MessengerProvider {
             avatar = known.avatar
         }
 
-        // Обычное сообщение в канале идёт только в синий значок: его текст не нужен и не хранится.
+        // Баннеру хватает двух строк, строке списка — одной: длинный текст не держим в памяти
+        // (и не гоняем через регулярки). Для обычных сообщений в канале — коротко, только для списка.
         let fileCount = (post["file_ids"] as? [Any])?.count ?? 0
-        // Баннеру хватает двух строк: длинный текст не держим в памяти (и не гоняем через регулярки).
-        var text = kind.announced ? Self.plain(String((post["message"] as? String ?? "").prefix(2000))) : ""
-        if text.count > 1000 { text = String(text.prefix(1000)) + "…" }
-        if kind.announced, text.isEmpty, fileCount > 0 { text = L("📎 Файл", "📎 File") }
+        let limit = kind.announced ? 1000 : 200
+        var text = Self.plain(String((post["message"] as? String ?? "").prefix(limit * 2)))
+        if text.count > limit { text = String(text.prefix(limit)) + "…" }
+        if text.isEmpty, fileCount > 0 { text = L("📎 Файл", "📎 File") }
         let created = (post["create_at"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) }
 
         let message = ChatMessage(
@@ -361,11 +429,13 @@ final class MattermostService: ObservableObject, MessengerProvider {
         log("mattermost: new \(kind.rawValue) message")
         MessageCenter.shared.deliver(message)
 
-        if kind.announced, users[senderID] == nil, !Task.isCancelled { await loadUser(senderID, for: message) }
+        if users[senderID] == nil, !Task.isCancelled { await loadUser(senderID, for: message) }
     }
 
     /// Для каждой непрочитанной у нас переписки спрашиваем сервер; прочитана — убираем.
     private func resyncUnread(userID: String) async {
+        var cleared = 0
+        defer { if cleared > 0 { log("mattermost: resync cleared \(cleared)") } }
         for channel in MessageCenter.shared.conversations(of: .mattermost) {
             // Что было до запроса: если пока ждали ответа, пришло новое — ответ уже устарел.
             let before = MessageCenter.shared.entry(.mattermost, conversation: channel)
@@ -376,6 +446,7 @@ final class MattermostService: ObservableObject, MessengerProvider {
             guard messages == 0, mentions == 0,
                   MessageCenter.shared.entry(.mattermost, conversation: channel) == before else { continue }
             markRead(channel)
+            cleared += 1
         }
     }
 
@@ -519,6 +590,8 @@ final class MattermostService: ObservableObject, MessengerProvider {
                      "The server redirects elsewhere — enter the exact Mattermost address")
         case MattermostError.http(let code):
             return L("Сервер ответил \(code)", "Server returned \(code)")
+        case MattermostError.noResponse:
+            return L("Сервер не отвечает — переподключусь", "The server isn't responding — will reconnect")
         case MattermostError.badResponse:
             return L("Это не похоже на сервер Mattermost", "This doesn't look like a Mattermost server")
         default:
@@ -561,6 +634,8 @@ final class MattermostService: ObservableObject, MessengerProvider {
 
 enum MattermostError: Error {
     case unauthorized
+    /// Сокет открылся, но сервер не прислал ни одного кадра.
+    case noResponse
     case http(Int)
     case badResponse
 }

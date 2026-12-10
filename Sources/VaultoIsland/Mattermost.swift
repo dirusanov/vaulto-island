@@ -222,7 +222,9 @@ final class MattermostService: ObservableObject, MessengerProvider {
             throw MattermostError.badResponse
         }
         me = (id, username)
-        log("mattermost: profile ok")
+        // Когда сервер шлёт пуши на телефон (online / away / offline) — чтобы было видно, влияет ли статус.
+        let pushWhen = ((meJSON["notify_props"] as? [String: Any])?["push_status"] as? String) ?? "?"
+        log("mattermost: profile ok, phone push when \(pushWhen)")
         if let statusJSON = try? await api("/api/v4/users/me/status") {
             doNotDisturb = statusJSON["status"] as? String == "dnd"
         }
@@ -300,6 +302,16 @@ final class MattermostService: ObservableObject, MessengerProvider {
                 log("mattermost: first frame \((event["event"] as? String) ?? "reply")")
                 status = .connected(username: username)
                 log("mattermost: connected")
+                // Остров — не «активный пользователь»: как мобильный клиент в фоне, говорим серверу,
+                // что по этому соединению активности нет. Иначе сервер мог держать статус «в сети»,
+                // пока вы отошли от Mac, и не слал пуши на телефон. Сервер ставит «отошёл», только если
+                // вы и так давно неактивны, — пока работаете в Mattermost, статус не меняется.
+                let inactive: [String: Any] = ["seq": 2, "action": "user_update_active_status",
+                                               "data": ["user_is_active": false, "manual": false]]
+                if let data = try? JSONSerialization.data(withJSONObject: inactive),
+                   let json = String(data: data, encoding: .utf8) {
+                    try? await socket.send(.string(json))
+                }
                 // Пока соединения не было (сон, сеть), переписки могли прочитать на телефоне,
                 // а каналы — заглушить: событий об этом мы не получили. Сверяем с сервером.
                 muted = [:]
@@ -360,7 +372,11 @@ final class MattermostService: ObservableObject, MessengerProvider {
                 if mutedNow { markRead(channel) }
             }
         case "status_change":
-            if data["user_id"] as? String == me?.id { doNotDisturb = data["status"] as? String == "dnd" }
+            if data["user_id"] as? String == me?.id {
+                let status = data["status"] as? String ?? ""
+                doNotDisturb = status == "dnd"
+                log("mattermost: my status \(status)")
+            }
         default:
             break
         }

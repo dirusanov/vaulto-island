@@ -1618,14 +1618,14 @@ struct PlayerColumn: View {
 
                 Spacer(minLength: 0)
 
-                if media.source != .elected || media.ignoredCommand || media.redirectedPlay {
+                if !media.controllable || media.ignoredCommand || media.redirectedPlay {
                     // Сайт не переключает трек по команде извне, или это не тот плеер, которым
                     // macOS даёт управлять, — честно говорим и даём выход.
                     Button { MediaSource.reveal(now) } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: media.source == .elected ? "info.circle.fill" : "waveform")
+                            Image(systemName: media.controllable ? "info.circle.fill" : "waveform")
                                 .font(.system(size: 11, weight: .semibold))
-                            Text(media.source == .elected ? ignoredText(now) : sourceText(now))
+                            Text(media.controllable ? ignoredText(now) : sourceText(now))
                                 .font(.system(size: 11, weight: .medium))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.85)

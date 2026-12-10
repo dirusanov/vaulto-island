@@ -46,8 +46,22 @@ final class MediaService: ObservableObject {
         /// Соседняя вкладка того же браузера: браузер отдаёт системе одну сессию на всё
         /// приложение, поэтому трек мы помним с момента, когда он был выбранным.
         case otherTab
+        /// Вкладка браузера, у которой мы спросили состояние напрямую (`BrowserTabs`): кнопки
+        /// нажимаются в ней, а не в той вкладке, которую браузер отдал macOS.
+        case browserTab
     }
     @Published private(set) var source: Source = .elected
+    /// Кнопки карточки управляют плеером (а не открывают источник).
+    var controllable: Bool { source == .elected || source == .browserTab }
+
+    /// Последний опрос вкладок браузера, чья сессия выбрана (nil — спросить нельзя).
+    private var tabs: (appID: String, list: [BrowserTab], at: Date)?
+    /// Вкладка, которой сейчас управляют кнопки карточки.
+    private var currentTab: BrowserTab?
+    private var lastTabsProbe: Date = .distantPast
+    private var tabsProbeRunning = false
+    /// До этого времени вкладки опрашиваем часто: только что нажали или сменился трек.
+    private var tabsHotUntil: Date = .distantPast
     /// `ISLAND_MEDIA_TRACE=1` — журнал каждого сообщения от macOS (для разбора «пропал плеер»).
     static let trace = ProcessInfo.processInfo.environment["ISLAND_MEDIA_TRACE"] != nil
     @Published private(set) var adapterRunning = false
@@ -226,14 +240,135 @@ final class MediaService: ObservableObject {
 
     // MRMediaRemoteCommand: 2 = togglePlayPause, 4 = nextTrack, 5 = previousTrack
     func togglePlayPause() {
+        if let tab = currentTab { return pressInTab(.toggle, tab) }
+        if probeTabsFirst(.toggle) { return }
         if revealInstead() { return }
         send(2)
         // Браузер отдаёт системе одну сессию на все вкладки. Когда сайт на паузе отпускает её
         // (так делает Яндекс Музыка), «Играть» уходит другой вкладке — например, YouTube.
         if let card = nowPlaying, !card.playing, Self.isBrowser(card) { verifyResume(card) }
     }
-    func nextTrack() { if !revealInstead(), !revealIfSkipUnsupported() { sendChecked(4) } }
-    func previousTrack() { if !revealInstead(), !revealIfSkipUnsupported() { sendChecked(5) } }
+    func nextTrack() {
+        if let tab = currentTab { return pressInTab(.next, tab) }
+        if probeTabsFirst(.next) { return }
+        if !revealInstead(), !revealIfSkipUnsupported() { sendChecked(4) }
+    }
+    func previousTrack() {
+        if let tab = currentTab { return pressInTab(.previous, tab) }
+        if probeTabsFirst(.previous) { return }
+        if !revealInstead(), !revealIfSkipUnsupported() { sendChecked(5) }
+    }
+
+    // MARK: - Вкладки браузера напрямую
+
+    /// Нажать в нужной вкладке и сразу переспросить вкладки: карточка обновится по факту.
+    private func pressInTab(_ action: BrowserTabs.Action, _ tab: BrowserTab) {
+        tabsHotUntil = Date().addingTimeInterval(10)
+        if action == .toggle, var card = nowPlaying {
+            // Отклик сразу, не дожидаясь опроса (~0,4 с).
+            card.playing.toggle()
+            card.elapsed = card.elapsed + (card.playing ? 0 : Date().timeIntervalSince(card.receivedAt))
+            card.receivedAt = Date()
+            nowPlaying = card
+        }
+        Task { @MainActor in
+            let done = await BrowserTabs.shared.perform(action, on: tab)
+            if !done, action == .next || action == .previous {
+                skipUnsupportedID = nowPlaying?.id
+                if let now = nowPlaying { MediaSource.reveal(now) }
+            }
+            try? await Task.sleep(for: .milliseconds(450))
+            await refreshTabs(force: true)
+        }
+    }
+
+    /// Карточка — плеер браузера, а вкладки ещё не спрошены (нажали в первую секунду): сначала
+    /// спросить вкладки (~0,3 с), потом нажать в нужной; не вышло — по-старому.
+    private func probeTabsFirst(_ action: BrowserTabs.Action) -> Bool {
+        guard let card = nowPlaying, BrowserTabs.supports(MediaSource.owner(of: card)),
+              !BrowserTabs.shared.isBlocked(MediaSource.owner(of: card)) else { return false }
+        Task { @MainActor in
+            await refreshTabs(force: true)
+            if let tab = currentTab {
+                pressInTab(action, tab)
+            } else if !controllable, let now = nowPlaying {
+                MediaSource.reveal(now)
+            } else {
+                switch action {
+                case .next: sendChecked(4)
+                case .previous: sendChecked(5)
+                default: send(2)
+                }
+            }
+        }
+        return true
+    }
+
+    /// Чей браузер сейчас в карточке (или в выбранной сессии).
+    private var browserApp: String? {
+        // Выбранная сессия, карточка и другие плееры macOS (браузер мог оказаться только там).
+        for track in [elected, nowPlaying].compactMap({ $0 }) + otherPlayers {
+            let owner = MediaSource.owner(of: track)
+            if BrowserTabs.supports(owner), !BrowserTabs.shared.isBlocked(owner) { return owner }
+        }
+        return nil
+    }
+
+    /// Спросить вкладки браузера (не чаще раза в 1,5 с, если не `force`) и пересобрать карточку.
+    func refreshTabs(force: Bool = false) async {
+        guard let app = browserApp else {
+            if tabs != nil || currentTab != nil { tabs = nil; currentTab = nil; resolve() }
+            return
+        }
+        guard !tabsProbeRunning, force || Date().timeIntervalSince(lastTabsProbe) > 1.5 else { return }
+        tabsProbeRunning = true
+        lastTabsProbe = Date()
+        let list = await BrowserTabs.shared.probe(app)
+        tabsProbeRunning = false
+        if let list {
+            tabs = (app, list, Date())
+        } else if BrowserTabs.shared.isBlocked(app) || tabs?.appID != app {
+            tabs = nil
+            currentTab = nil
+        }
+        // Разовый сбой опроса (браузер занят) — живём прошлым ответом, пока ему меньше 8 с.
+        if Self.trace {
+            let summary = list.map { $0.map { "«\($0.title.prefix(24))» \($0.playing ? "▶︎" : "⏸")" }.joined(separator: ", ") } ?? "нет доступа"
+            log("tabs: \(app) — \(summary)")
+        }
+        resolve()
+    }
+
+    /// Карточка по вкладкам, если они свежие: играет — та, что правда играет; иначе выбранная на паузе.
+    /// nil — вкладок нет или они устарели, решаем по-старому.
+    private func resolveFromTabs() -> (NowPlaying?, Source, BrowserTab?)? {
+        guard let tabs, Date().timeIntervalSince(tabs.at) < 8, !tabs.list.isEmpty else { return nil }
+        // Выбранный плеер — другая программа (QuickTime, Музыка…) или его нет. Пока он играет, он
+        // главный; на паузе — показываем играющую вкладку браузера, и кнопки нажимаются в ней
+        // (команды macOS дошли бы только до выбранной программы).
+        guard let elected, MediaSource.owner(of: elected) == tabs.appID else {
+            if elected?.playing == true { return nil }
+            guard let tab = tabs.list.first(where: { $0.playing && $0.title == nowPlaying?.title })
+                    ?? tabs.list.first(where: \.playing) else { return nil }
+            let artwork = nowPlaying?.title == tab.title ? nowPlaying?.artwork : heardPlaying.values.first { $0.title == tab.title }?.artwork
+            return (tab.nowPlaying(artwork: artwork), .browserTab, tab)
+        }
+        let sameAsElected = tabs.list.first { $0.title == elected.title }
+        if elected.playing {
+            return (elected, .elected, sameAsElected ?? tabs.list.first(where: \.playing))
+        }
+        let playing = tabs.list.filter(\.playing)
+        // Играет вкладка, которую браузер не показал macOS: показываем её. Если играет несколько —
+        // та, что уже на экране, иначе первая.
+        if let tab = playing.first(where: { $0.title == nowPlaying?.title }) ?? playing.first {
+            let artwork = tab.title == elected.title ? elected.artwork : heardPlaying.values.first { $0.title == tab.title }?.artwork
+            var card = tab.nowPlaying(artwork: artwork ?? (nowPlaying?.title == tab.title ? nowPlaying?.artwork : nil))
+            if tab.title == elected.title { card = elected; card.playing = true }
+            return (card, .browserTab, tab)
+        }
+        // Ничего не играет: карточка — выбранная на паузе, «Играть» запускает именно её вкладку.
+        return (elected, .elected, sameAsElected)
+    }
 
     /// Плеер уже сказал, что не переключает треки, — не притворяемся: открываем источник.
     private func revealIfSkipUnsupported() -> Bool {
@@ -248,7 +383,7 @@ final class MediaService: ObservableObject {
     /// «пауза» на подменённой карточке значило бы снять с паузы чужую вкладку, поэтому
     /// кнопки открывают источник — пользователь управляет им там.
     private func revealInstead() -> Bool {
-        guard source != .elected, let now = nowPlaying else { return false }
+        guard !controllable, let now = nowPlaying else { return false }
         MediaSource.reveal(now)
         return true
     }
@@ -444,6 +579,11 @@ final class MediaService: ObservableObject {
         }
         elected = updated
         remember(updated)
+        // Сменился трек или пауза/игра в браузере — сразу спросить вкладки.
+        if !(sameTrack && sameState), browserApp != nil {
+            tabsHotUntil = Date().addingTimeInterval(10)
+            Task { await refreshTabs(force: true) }
+        }
         // На паузе выбранного решение ждёт свежий список сессий (~30 мс): иначе на экран
         // на мгновение попадает устаревший кандидат.
         if !(refreshNeeded && refreshPlayers()) { resolve() }
@@ -499,6 +639,23 @@ final class MediaService: ObservableObject {
     /// если звук где-то есть, список всех медиа-сессий через адаптер (отдельный perl, поэтому
     /// не чаще раза в 10 с, или сразу, когда сменился набор звучащих процессов).
     private func probe() {
+        // Браузер с доступом к вкладкам. Опрос — отдельный osascript (~0,3 с), поэтому часто только
+        // когда есть что ловить: браузер звучит или только что нажали / сменился трек.
+        if let app = browserApp {
+            let sinceProbe = Date().timeIntervalSince(lastTabsProbe)
+            let interval: TimeInterval
+            if elected?.playing == true {
+                interval = 10                                   // сверить, какой вкладкой управляем
+            } else if Date().timeIntervalSince(tabsHotUntil) < 0 {
+                interval = 2                                    // первые 10 с после нажатия/смены
+            } else if let outputs = AudioActivity.outputs(),
+                      AudioActivity.isOutputting(outputs, pid: nil, bundleIDs: [app]) {
+                interval = 2                                    // браузер звучит — где-то играет вкладка
+            } else {
+                interval = 20                                   // тишина — изредка
+            }
+            if sinceProbe >= interval { Task { await refreshTabs() } }
+        }
         guard adapterRunning, elected?.playing != true else {
             lastAudioPIDs = []
             if source != .elected { resolve() }
@@ -594,6 +751,13 @@ final class MediaService: ObservableObject {
     ///    на всё приложение, и MediaRemote про вторую вкладку не знает);
     /// 4. иначе — выбранный плеер как есть (на паузе).
     private func resolve(outputs given: [AudioActivity.Output]? = nil, reason: String? = nil) {
+        // Браузер с доступом к вкладкам: решаем по фактическому состоянию вкладок.
+        if let (shown, newSource, tab) = resolveFromTabs() {
+            currentTab = tab
+            publish(shown, newSource, reason: reason)
+            return
+        }
+        currentTab = nil
         // Треки, которые по расчёту уже доиграли, точно не звучат в другой вкладке.
         let now = Date()
         heardPlaying = heardPlaying.filter { !$0.value.hasEnded(at: now) }
@@ -626,6 +790,15 @@ final class MediaService: ObservableObject {
             }
         }
 
+        publish(shown, newSource, reason: reason)
+    }
+
+    private func publish(_ shown: NowPlaying?, _ newSource: Source, reason: String?) {
+        // Карточкой стал плеер браузера, вкладки которого мы ещё не спрашивали, — спросить сразу.
+        if let shown, BrowserTabs.supports(MediaSource.owner(of: shown)), tabs?.appID != MediaSource.owner(of: shown),
+           !BrowserTabs.shared.isBlocked(MediaSource.owner(of: shown)) {
+            Task { await refreshTabs(force: true) }
+        }
         if shown?.id != nowPlaying?.id { lastElapsedSample = nil }
         if newSource != source || shown?.id != nowPlaying?.id {
             let what = shown.map { "«\($0.title)» [\(Self.owner($0))]" } ?? "ничего"

@@ -103,6 +103,7 @@
 | 💬 **Messages** | Sign in to Mattermost (password or token) and direct messages, group chats and @mentions show up in the notch: avatar, sender, the message and *Open*. The island peeks for 3 s — or just bounces during dictation, meetings, calls and full-screen presentations, with the text hidden until you click — and stays silent on the lock screen and screen saver, while Mattermost is in front or you're on Do Not Disturb. Read it anywhere and the banner goes away. A badge by the notch keeps count: **red** for direct messages and mentions, **blue** for everything else (muted channels don't count), with how long the oldest one has been waiting — show both, only red, or none. |
 | 🎙 **Dictation** | With [Vaulto Note](https://github.com/dirusanov/vaulto-note-mac) (free offline Whisper dictation), the notch shows a red dot, your voice level and a timer while you speak, then a checkmark when the text lands. |
 | 🎵 **Now Playing** | Artwork and equalizer in the notch, full controls when expanded. Click the cover to jump to what's playing — the app, or the exact browser tab (Chrome, Brave, Edge, Arc, Safari…). Some sites ignore next/previous from outside the browser (YouTube on a single video); the island notices and offers to open the tab instead. |
+| 🗂 **Several players in one browser** | Chrome, Brave, Edge, Arc and Safari report only one tab to macOS. Turn on *Allow JavaScript from Apple Events* (Chrome/Brave/Edge: View → Developer; Safari: Develop menu) and the island asks the media tabs themselves — YouTube, Yandex Music, VK, SoundCloud and more — shows the one that's really playing and presses the buttons in it. Without it, the island works as before. |
 | 📊 **System** | CPU, memory, free disk; battery appears only when charging or low. |
 | 🗓 **Your calendars only** | Hide work or family calendars from the island in Settings. Declined, all-day and 4-hour “blocks” are never treated as meetings. |
 | 🌍 **English & Russian** | Follows your system language, switchable on the fly. 12/24-hour time as in macOS. |
@@ -168,7 +169,7 @@ Deeper design notes (in Russian): [docs/DEVELOPMENT-NOTES.ru.md](docs/DEVELOPMEN
 |---|---|---|
 | Calendars | Show upcoming events and meeting links | Yes |
 | Camera | The mirror tab, only while it's open | No |
-| Automation (your browser) | Switch to the playing tab when you click the player; asked once, on first click | No |
+| Automation (your browser) | Switch to the playing tab when you click the player, and — if you turned on *Allow JavaScript from Apple Events* in the browser — see which media tab is really playing and press play/pause/skip in it | No |
 
 Vaulto Island never records audio itself. The dictation indicator only listens for state notifications from Vaulto Note.
 
@@ -178,6 +179,8 @@ No analytics, no crash reporting. Vaulto Island makes only two kinds of network 
 - Mattermost, only after you sign in under *Settings → Messages*: one HTTPS connection to **your** server for new messages (plain http is refused, redirects are never followed). Your password is never stored — only the session (or token) in the macOS Keychain; it appears as *VaultoIsland* in Mattermost's active sessions, and *Sign Out* revokes it. Messages stay in memory only: nothing is written to disk or logs. The server address is stored in the Keychain together with the session, so the session can only ever go to the server you signed in to. While the mic is in use (a call), a full-screen app is in front, the display is mirrored, you've been away for 5 minutes, or the screen is locked, a message never pops up by itself and its text, sender and channel stay hidden until you click; the island also asks macOS to keep itself out of screen recordings while a message is shown.
 
 Opening a meeting link simply hands it to your browser or the meeting app.
+
+If a browser allows JavaScript from Apple Events, the island runs a small script only in tabs of media sites (YouTube, Yandex Music, VK, SoundCloud…) to read the player state — playing or paused, title and artist — and to press play/pause/skip. It never reads other tabs, page content or cookies, and sends nothing anywhere.
 
 ## Roadmap
 

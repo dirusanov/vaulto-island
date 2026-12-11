@@ -54,6 +54,27 @@ final class MediaService: ObservableObject {
     /// Кнопки карточки управляют плеером (а не открывают источник).
     var controllable: Bool { source == .elected || source == .browserTab }
 
+    /// Что пользователь включил последним. Карточка держится его — и на паузе тоже — и не прыгает
+    /// на то, что продолжает играть фоном или что браузер сам отдал macOS. Меняется, только когда
+    /// включили другой источник (вкладка перешла на «играет», другое приложение начало играть).
+    enum Focus: Equatable {
+        case tab(app: String, id: String)
+        case app(String)
+    }
+    private(set) var focus: Focus?
+    private var focusTitle: String?
+    /// Браузер стал выбранным и заиграл, а прошлого списка его вкладок нет — какую вкладку включили,
+    /// решит ближайший опрос вкладок.
+    private var pendingBrowserStart: (app: String, title: String, at: Date)?
+    /// Когда вкладку («браузер|id») последний раз видели играющей: короткий провал (буферизация,
+    /// переход к следующему видео, реклама) — не «включили заново».
+    private var tabLastPlaying: [String: (at: Date, position: Double, title: String)] = [:]
+    /// С какого момента каждый процесс непрерывно выводит звук (CoreAudio, раз в 2 с). Если macOS
+    /// делает выбранным приложение, которое звучит уже давно, — это передача сессии, а не «включили».
+    private var audibleSince: [pid_t: (output: AudioActivity.Output, since: Date)] = [:]
+    /// С какого момента вкладки в фокусе нет в опросе (перезагрузка, Memory Saver).
+    private var focusMissingSince: Date?
+
     /// Последний опрос вкладок браузера, чья сессия выбрана (nil — спросить нельзя).
     private var tabs: (appID: String, list: [BrowserTab], at: Date)?
     /// Вкладка, которой сейчас управляют кнопки карточки.
@@ -306,6 +327,10 @@ final class MediaService: ObservableObject {
 
     /// Чей браузер сейчас в карточке (или в выбранной сессии).
     private var browserApp: String? {
+        #if DEBUG
+        // Тесты: беззвучные вкладки-заглушки не создают сессию macOS — опрашивать браузер всё равно.
+        if let forced = ProcessInfo.processInfo.environment["ISLAND_DEBUG_TABS_APP"] { return forced }
+        #endif
         // Выбранная сессия, карточка и другие плееры macOS (браузер мог оказаться только там).
         for track in [elected, nowPlaying].compactMap({ $0 }) + otherPlayers {
             let owner = MediaSource.owner(of: track)
@@ -317,7 +342,9 @@ final class MediaService: ObservableObject {
     /// Спросить вкладки браузера (не чаще раза в 1,5 с, если не `force`) и пересобрать карточку.
     func refreshTabs(force: Bool = false) async {
         guard let app = browserApp else {
-            if tabs != nil || currentTab != nil { tabs = nil; currentTab = nil; resolve() }
+            // Прошлый список вкладок оставляем: когда браузер вернётся, по нему видно, что там уже
+            // играло фоном, а что включили заново.
+            if currentTab != nil { currentTab = nil; resolve() }
             return
         }
         guard !tabsProbeRunning, force || Date().timeIntervalSince(lastTabsProbe) > 1.5 else { return }
@@ -326,10 +353,18 @@ final class MediaService: ObservableObject {
         let list = await BrowserTabs.shared.probe(app)
         tabsProbeRunning = false
         if let list {
+            noteTabStarts(app: app, old: tabs?.appID == app ? tabs?.list : nil, new: list)
             tabs = (app, list, Date())
-        } else if BrowserTabs.shared.isBlocked(app) || tabs?.appID != app {
-            tabs = nil
-            currentTab = nil
+        } else {
+            if BrowserTabs.shared.isBlocked(app) || tabs?.appID != app {
+                tabs = nil
+                currentTab = nil
+            }
+            // Вкладки не спросить — включили этот браузер целиком.
+            if let pending = pendingBrowserStart, pending.app == app, Date().timeIntervalSince(pending.at) < 10 {
+                pendingBrowserStart = nil
+                setFocus(.app(app), title: pending.title, why: "браузер заиграл, вкладки недоступны")
+            }
         }
         // Разовый сбой опроса (браузер занят) — живём прошлым ответом, пока ему меньше 8 с.
         if Self.trace {
@@ -337,6 +372,177 @@ final class MediaService: ObservableObject {
             log("tabs: \(app) — \(summary)")
         }
         resolve()
+    }
+
+    // MARK: - Последний включённый источник
+
+    private func setFocus(_ new: Focus, title: String?, why: String) {
+        focusTitle = title
+        guard new != focus else { return }
+        focus = new
+        log("media: в фокусе \(new) — \(why)")
+    }
+
+    /// Какие вкладки пользователь включил с прошлого опроса: была на паузе (или не было) — теперь играет.
+    private func noteTabStarts(app: String, old: [BrowserTab]?, new: [BrowserTab]) {
+        guard let old else {
+            // Первый взгляд на этот браузер: прошлого нет, сравнивать не с чем. Если он только что
+            // заиграл в macOS — включили вкладку с этим названием (или единственную играющую).
+            for tab in new where tab.playing { tabLastPlaying["\(app)|\(tab.tabID)"] = (Date(), tab.position, tab.title) }
+            guard let pending = pendingBrowserStart, pending.app == app,
+                  Date().timeIntervalSince(pending.at) < 10 else { return }
+            pendingBrowserStart = nil
+            let playing = new.filter(\.playing)
+            if let tab = playing.first(where: { $0.title == pending.title }) ?? (playing.count == 1 ? playing.first : nil) {
+                setFocus(.tab(app: app, id: tab.tabID), title: tab.title, why: "браузер заиграл")
+            } else {
+                setFocus(.app(app), title: pending.title, why: "браузер заиграл")
+            }
+            return
+        }
+        pendingBrowserStart = nil
+        let now = Date()
+        let started = new.filter { tab in
+            guard tab.playing else { return false }
+            if let last = tabLastPlaying["\(app)|\(tab.tabID)"], Self.isBlip(since: last, now: tab, at: now) { return false }
+            if let before = old.first(where: { $0.tabID == tab.tabID }) { return !before.playing }
+            // Новой вкладки не было. У Safari номер вкладки сдвигается, если закрыть соседнюю, —
+            // та же музыка под другим номером не «включение».
+            return !old.contains { $0.playing && $0.title == tab.title }
+        }
+        for tab in new where tab.playing { tabLastPlaying["\(app)|\(tab.tabID)"] = (now, tab.position, tab.title) }
+        tabLastPlaying = tabLastPlaying.filter { now.timeIntervalSince($0.value.at) < 600 }
+        guard !started.isEmpty else {
+            // Фокус — этот браузер целиком, а вкладку мы теперь видим: уточняем.
+            if focus == .app(app), let tab = new.first(where: { $0.title == (focusTitle ?? elected?.title) }) {
+                setFocus(.tab(app: app, id: tab.tabID), title: tab.title, why: "уточнил вкладку")
+            }
+            return
+        }
+        let tab = started.first { Focus.tab(app: app, id: $0.tabID) != focus } ?? started[0]
+        setFocus(.tab(app: app, id: tab.tabID), title: tab.title, why: "включили «\(tab.title.prefix(30))»")
+    }
+
+    /// Вкладка снова играет — но стояла ли она по-настоящему? Считаем не по опросам (они раз в 2–20 с),
+    /// а по самой вкладке: прошло времени минус сколько проиграно = сколько она стояла.
+    /// Меньше 5 с — буферизация, реклама, провал: не «включили». Сменилось название меньше чем за
+    /// 10 с — сайт сам перешёл к следующему видео/треку. Позиции нет (сайт без элемента) — только время.
+    private static func isBlip(since last: (at: Date, position: Double, title: String), now tab: BrowserTab, at now: Date) -> Bool {
+        let wall = now.timeIntervalSince(last.at)
+        if tab.title != last.title { return wall < 10 }
+        if last.position > 0 || tab.position > 0 {
+            let played = tab.position - last.position
+            if played >= 0 { return wall - played < 5 }
+            return wall < 10                         // позиция ушла назад: перемотка/повтор внутри сайта
+        }
+        return wall < 9
+    }
+
+    /// Обновить, кто сколько звучит (каждый тик `probe`).
+    private func trackAudible(_ outputs: [AudioActivity.Output]) {
+        let now = Date()
+        var next: [pid_t: (output: AudioActivity.Output, since: Date)] = [:]
+        for output in outputs { next[output.pid] = (output, audibleSince[output.pid]?.since ?? now) }
+        audibleSince = next
+    }
+
+    /// Приложение звучит дольше `seconds` — значит, играло ещё до того, как macOS его выбрала.
+    private func wasAudible(_ track: NowPlaying, forAtLeast seconds: TimeInterval) -> Bool {
+        let now = Date()
+        let ids = [track.bundleID, track.parentBundleID ?? ""]
+        return audibleSince.values.contains { entry in
+            now.timeIntervalSince(entry.since) >= seconds
+                && AudioActivity.isOutputting([entry.output], pid: track.pid, bundleIDs: ids)
+        }
+    }
+
+    /// Выбранный macOS плеер начал играть (был на паузе или это новый трек).
+    private func noteElectedStart(_ track: NowPlaying, previousOwner: String?) {
+        let owner = Self.owner(track)
+        if BrowserTabs.supports(owner), !BrowserTabs.shared.isBlocked(owner) {
+            // Браузер отдаёт macOS одну вкладку на всё приложение и сам меняет её, когда соседняя
+            // встаёт на паузу, — «заиграл в macOS» ещё не значит «включили». Решат вкладки.
+            if case .tab(let app, _) = focus, app == owner { return }
+            pendingBrowserStart = (owner, track.title, Date())
+            return
+        }
+        // macOS переключилась на плеер, который и так звучал фоном (выбранный встал на паузу), —
+        // пользователь его не включал. Только что включённый звучит секунду-две, не больше.
+        if let previousOwner, previousOwner != owner, wasAudible(track, forAtLeast: 4) {
+            log("media: \(owner) играл фоном — фокус не меняю")
+            return
+        }
+        setFocus(.app(owner), title: track.title, why: "заиграл «\(track.title.prefix(30))»")
+    }
+
+    /// Карточка последнего включённого источника — в том состоянии, в каком он сейчас (на паузе тоже).
+    /// nil — фокуса нет или о нём нечего сказать: решаем по-старому.
+    private func resolveFocus() -> (NowPlaying, Source, BrowserTab?)? {
+        guard let focus else { return nil }
+        switch focus {
+        case let .tab(app, id):
+            // Держим прошлую карточку, пока о вкладке нет свежих сведений (опрос не удался, браузер занят).
+            let holdCard = nowPlaying.flatMap { MediaSource.owner(of: $0) == app ? ($0, source, currentTab) : nil }
+            // Вкладки больше не спросить (доступ выключили, браузер не отвечает) или давно не спрашивали —
+            // фокус остаётся на браузере, но дальше верим macOS: иначе карточка застыла бы.
+            guard let tabs, tabs.appID == app, !BrowserTabs.shared.isBlocked(app),
+                  Date().timeIntervalSince(tabs.at) < 45 else {
+                self.focus = .app(app)
+                log("media: вкладки \(app) недоступны — фокус на браузере целиком")
+                return resolveFocus()
+            }
+            // У Safari номер вкладки — позиция, она сдвигается: там вернее название.
+            let safari = MediaSource.safari.contains(app)
+            let byID = tabs.list.first(where: { $0.tabID == id })
+            let byTitle = tabs.list.first(where: { $0.title == focusTitle })
+            guard let tab = safari ? (byTitle ?? byID) : (byID ?? byTitle) else {
+                // Вкладки нет в опросе: перезагружается или её выгрузил браузер. Закрытой считаем
+                // через 10 с — тогда фокуса больше нет.
+                let since = focusMissingSince ?? Date()
+                focusMissingSince = since
+                if Date().timeIntervalSince(since) < 10 { return holdCard }
+                self.focus = nil
+                focusMissingSince = nil
+                log("media: вкладки в фокусе нет — фокус снят")
+                return nil
+            }
+            focusMissingSince = nil
+            if tab.tabID != id { self.focus = .tab(app: app, id: tab.tabID) }
+            focusTitle = tab.title
+            if let elected, Self.owner(elected) == app, elected.title == tab.title {
+                // Это и есть вкладка, которую браузер отдал macOS: данные и обложка оттуда, а играет
+                // ли — по самой вкладке (YouTube держит в macOS «играет» и на паузе).
+                var card = elected
+                if card.playing != tab.playing {
+                    card.playing = tab.playing
+                    card.elapsed = tab.position
+                    card.receivedAt = tab.seenAt
+                }
+                return (card, .elected, tab)
+            }
+            if let current = nowPlaying, current.title == tab.title, current.playing == tab.playing,
+               source == .browserTab, abs(current.elapsed + (current.playing ? Date().timeIntervalSince(current.receivedAt) : 0) - tab.position) < 3 {
+                return (current, .browserTab, tab)          // то же самое — не дёргаем панель
+            }
+            let artwork = nowPlaying?.title == tab.title ? nowPlaying?.artwork
+                : heardPlaying.values.first { $0.title == tab.title }?.artwork
+            return (tab.nowPlaying(artwork: artwork), .browserTab, tab)
+        case let .app(owner):
+            if let elected, Self.owner(elected) == owner {
+                let tab = tabs.flatMap { tabs in
+                    tabs.appID == owner && Date().timeIntervalSince(tabs.at) < 30
+                        ? tabs.list.first { $0.title == elected.title } : nil
+                }
+                return (elected, .elected, tab)
+            }
+            if var other = otherPlayers.first(where: { Self.owner($0) == owner && !hiddenIDs.contains($0.id) }) {
+                if nowPlaying?.id == other.id, let current = nowPlaying { other = current }
+                if other.artwork == nil { other.artwork = heardPlaying[other.id]?.artwork }
+                fetchArtwork(for: other)
+                return (other, .otherApp, nil)
+            }
+            return nil
+        }
     }
 
     /// Карточка по вкладкам, если они свежие: играет — та, что правда играет; иначе выбранная на паузе.
@@ -348,8 +554,8 @@ final class MediaService: ObservableObject {
         // (команды macOS дошли бы только до выбранной программы).
         guard let elected, MediaSource.owner(of: elected) == tabs.appID else {
             if elected?.playing == true { return nil }
-            guard let tab = tabs.list.first(where: { $0.playing && $0.title == nowPlaying?.title })
-                    ?? tabs.list.first(where: \.playing) else { return nil }
+            let visible = tabs.list.filter { $0.playing && !hiddenIDs.contains($0.nowPlaying(artwork: nil).id) }
+            guard let tab = visible.first(where: { $0.title == nowPlaying?.title }) ?? visible.first else { return nil }
             let artwork = nowPlaying?.title == tab.title ? nowPlaying?.artwork : heardPlaying.values.first { $0.title == tab.title }?.artwork
             return (tab.nowPlaying(artwork: artwork), .browserTab, tab)
         }
@@ -357,7 +563,7 @@ final class MediaService: ObservableObject {
         if elected.playing {
             return (elected, .elected, sameAsElected ?? tabs.list.first(where: \.playing))
         }
-        let playing = tabs.list.filter(\.playing)
+        let playing = tabs.list.filter { $0.playing && !hiddenIDs.contains($0.nowPlaying(artwork: nil).id) }
         // Играет вкладка, которую браузер не показал macOS: показываем её. Если играет несколько —
         // та, что уже на экране, иначе первая.
         if let tab = playing.first(where: { $0.title == nowPlaying?.title }) ?? playing.first {
@@ -577,8 +783,11 @@ final class MediaService: ObservableObject {
         } else if elected?.playing != false || !sameTrack {
             electedPausedAt = Date()
         }
+        let started = updated.playing && !(sameTrack && elected?.playing == true)
+        let previousOwner = elected.map(Self.owner)
         elected = updated
         remember(updated)
+        if started { noteElectedStart(updated, previousOwner: previousOwner) }
         // Сменился трек или пауза/игра в браузере — сразу спросить вкладки.
         if !(sameTrack && sameState), browserApp != nil {
             tabsHotUntil = Date().addingTimeInterval(10)
@@ -639,21 +848,27 @@ final class MediaService: ObservableObject {
     /// если звук где-то есть, список всех медиа-сессий через адаптер (отдельный perl, поэтому
     /// не чаще раза в 10 с, или сразу, когда сменился набор звучащих процессов).
     private func probe() {
+        let tickOutputs = AudioActivity.outputs()
+        if let tickOutputs { trackAudible(tickOutputs) }
         // Браузер с доступом к вкладкам. Опрос — отдельный osascript (~0,3 с), поэтому часто только
         // когда есть что ловить: браузер звучит или только что нажали / сменился трек.
         if let app = browserApp {
             let sinceProbe = Date().timeIntervalSince(lastTabsProbe)
-            let interval: TimeInterval
+            var interval: TimeInterval
             if elected?.playing == true {
-                interval = 10                                   // сверить, какой вкладкой управляем
+                // Несколько медиа-вкладок — чаще: не включили ли соседнюю.
+                interval = (tabs?.appID == app ? tabs?.list.count ?? 0 : 0) >= 2 ? 4 : 10
             } else if Date().timeIntervalSince(tabsHotUntil) < 0 {
                 interval = 2                                    // первые 10 с после нажатия/смены
-            } else if let outputs = AudioActivity.outputs(),
+            } else if let outputs = tickOutputs,
                       AudioActivity.isOutputting(outputs, pid: nil, bundleIDs: [app]) {
                 interval = 2                                    // браузер звучит — где-то играет вкладка
             } else {
                 interval = 20                                   // тишина — изредка
             }
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["ISLAND_DEBUG_TABS_APP"] != nil { interval = 2 }
+            #endif
             if sinceProbe >= interval { Task { await refreshTabs() } }
         }
         guard adapterRunning, elected?.playing != true else {
@@ -661,7 +876,7 @@ final class MediaService: ObservableObject {
             if source != .elected { resolve() }
             return
         }
-        guard let outputs = AudioActivity.outputs() else { return }
+        guard let outputs = tickOutputs else { return }
         let pids = outputs.map(\.pid).sorted()
         let changed = pids != lastAudioPIDs
         lastAudioPIDs = pids
@@ -751,6 +966,12 @@ final class MediaService: ObservableObject {
     ///    на всё приложение, и MediaRemote про вторую вкладку не знает);
     /// 4. иначе — выбранный плеер как есть (на паузе).
     private func resolve(outputs given: [AudioActivity.Output]? = nil, reason: String? = nil) {
+        // Последний включённый источник важнее того, что ещё играет фоном.
+        if let (shown, newSource, tab) = resolveFocus() {
+            currentTab = tab
+            publish(shown, newSource, reason: reason)
+            return
+        }
         // Браузер с доступом к вкладкам: решаем по фактическому состоянию вкладок.
         if let (shown, newSource, tab) = resolveFromTabs() {
             currentTab = tab
@@ -813,6 +1034,11 @@ final class MediaService: ObservableObject {
         let matches = { (track: NowPlaying) in track.bundleID == bundleID || track.parentBundleID == bundleID }
         heardPlaying = heardPlaying.filter { !matches($0.value) }
         otherPlayers.removeAll(where: matches)
+        switch focus {
+        case .tab(let app, _) where app == bundleID: focus = nil
+        case .app(let app) where app == bundleID: focus = nil
+        default: break
+        }
         if let current = elected, matches(current) { elected = nil }
         resolve(reason: "приложение \(bundleID) закрыто")
     }
@@ -898,6 +1124,7 @@ final class MediaService: ObservableObject {
             return
         }
         log("media: очистка — \(reason)")
+        focus = nil
         staleSince = nil
         lastElapsedSample = nil
         if source == .elected {
@@ -924,9 +1151,10 @@ extension MediaService {
         let mode = ProcessInfo.processInfo.environment["ISLAND_DEMO_MUSIC"]
         let long = mode == "long"
         if mode == "ignored" { showIgnored(seconds: 600) }  // подсказка «не переключает» для снимков
+        if mode == "tabs" { BrowserTabs.shared.showDemoAccess(.javaScriptOff, for: "com.brave.Browser") }
         elected = NowPlaying(title: long ? "Glass Harbor (Extended Night Mix) — Live at the Northern Lights Festival, Reykjavík 2026" : "Glass Harbor",
                                 artist: "Lumen Drive", album: long ? "Night Ferries: The Complete Sessions, Remastered" : "Night Ferries",
-                                bundleID: mode == "ignored" ? "com.brave.Browser" : "com.apple.Music", playing: true, elapsed: 74, duration: 213,
+                                bundleID: mode == "ignored" || mode == "tabs" ? "com.brave.Browser" : "com.apple.Music", playing: true, elapsed: 74, duration: 213,
                                 artwork: Self.demoArtwork())
         nowPlaying = elected
     }

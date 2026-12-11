@@ -11,6 +11,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     static let shared = SettingsWindowController()
 
     private var window: NSWindow?
+    var isVisible: Bool { window?.isVisible == true }
     private var tabs: NSTabViewController?
     private let lastTabKey = "islet.settings.lastTab"
 
@@ -55,6 +56,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             case .about: return AnyView(AboutPane())
             }
         }
+    }
+
+    func show(pane: Pane) {
+        UserDefaults.standard.set(pane.rawValue, forKey: lastTabKey)
+        if window == nil { build() }
+        tabs?.selectedTabViewItemIndex = pane.rawValue
+        show()
     }
 
     func show() {
@@ -505,9 +513,137 @@ private struct MediaPane: View {
                        "Works with Music, Spotify, browsers and anything shown in Control Center."))
                     .foregroundStyle(.secondary)
             }
+            BrowserTabsSection()
         }
         .formStyle(.grouped)
         .scrollDisabled(true)
+    }
+}
+
+/// Доступ к вкладкам браузеров: состояние по каждому установленному браузеру и что нажать.
+private struct BrowserTabsSection: View {
+    @ObservedObject private var tabs = BrowserTabs.shared
+    /// Перерисовать раз в 2 с: браузер могли открыть или закрыть.
+    @State private var tick = 0
+    private let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
+
+    private struct Browser: Identifiable { let id: String; let name: String; let icon: NSImage }
+
+    private static let order = [
+        "com.apple.Safari", "com.google.Chrome", "com.brave.Browser", "com.microsoft.edgemac",
+        "company.thebrowser.Browser", "ru.yandex.desktop.yandex-browser", "com.vivaldi.Vivaldi",
+        "com.operasoftware.Opera", "org.chromium.Chromium",
+    ]
+
+    private var browsers: [Browser] {
+        Self.order.compactMap { id in
+            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return nil }
+            let name = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+            return Browser(id: id, name: name, icon: NSWorkspace.shared.icon(forFile: url.path))
+        }
+    }
+
+    private static func isRunning(_ id: String) -> Bool {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty
+    }
+
+    var body: some View {
+        Section {
+            let _ = tick
+            ForEach(browsers) { browser in
+                BrowserAccessRow(id: browser.id, name: browser.name, icon: browser.icon,
+                                 access: tabs.access[browser.id] ?? .unknown, running: Self.isRunning(browser.id))
+            }
+        } header: {
+            Text(L("Вкладки браузеров", "Browser tabs"))
+        } footer: {
+            Text(L("Браузер показывает macOS только одну вкладку. С доступом остров видит каждую вкладку YouTube, Яндекс Музыки и других медиа-сайтов и управляет той, что вы включили последней. Читаются только название, исполнитель и позиция трека — ничего не уходит в сеть. Firefox так не умеет: в нём остров работает через macOS.",
+                   "A browser shows macOS only one tab. With access, the island sees every YouTube, Yandex Music or other media tab and controls the one you started last. It reads only the title, artist and position — nothing leaves your Mac. Firefox doesn't allow this, so there the island works through macOS."))
+                .foregroundStyle(.secondary)
+        }
+        .onAppear { refresh() }
+        // Пока открыты настройки — подхватываем включение сами, без кнопки «Проверить».
+        .onReceive(timer) { _ in
+            guard SettingsWindowController.shared.isVisible else { return }
+            tick &+= 1
+            refresh()
+        }
+    }
+
+    private func refresh() {
+        for browser in browsers where Self.isRunning(browser.id) && tabs.access[browser.id] != .ok {
+            Task { await tabs.recheck(browser.id, ask: false) }
+        }
+    }
+}
+
+private struct BrowserAccessRow: View {
+    let id: String
+    let name: String
+    let icon: NSImage
+    let access: BrowserTabs.Access
+    let running: Bool
+
+    private var safari: Bool { MediaSource.safari.contains(id) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Image(nsImage: icon).resizable().frame(width: 22, height: 22)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(name)
+                    Text(status).font(.caption).foregroundStyle(access == .ok ? Color.green : .secondary)
+                }
+                Spacer()
+                action
+            }
+            if running, access == .javaScriptOff {
+                Text(instruction)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 32)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var status: String {
+        if !running, access != .ok { return L("Не запущен — откройте, чтобы проверить", "Not running — open it to check") }
+        switch access {
+        case .ok: return L("Работает", "Works")
+        case .javaScriptOff: return L("Остался один шаг в самом браузере", "One last step in the browser")
+        case .automationDenied: return L("macOS запретила острову управлять браузером", "macOS doesn't let the island control it")
+        case .noResponse: return L("Браузер не ответил", "The browser didn't respond")
+        case .needsPermission, .unknown: return L("Выключено", "Off")
+        }
+    }
+
+    @ViewBuilder private var action: some View {
+        if running {
+            switch access {
+            case .ok:
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            case .javaScriptOff:
+                Button(L("Открыть \(name)", "Open \(name)")) {
+                    NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.activate()
+                }
+            case .automationDenied:
+                Button(L("Настройки macOS…", "macOS Settings…")) {
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")!)
+                }
+            case .needsPermission, .unknown, .noResponse:
+                Button(L("Включить", "Turn On")) { Task { await BrowserTabs.shared.enable(id) } }
+            }
+        }
+    }
+
+    private var instruction: String {
+        safari
+            ? L("В Safari: Настройки → Дополнения → «Показывать функции для веб-разработчиков», затем меню «Разработка» → «Разрешить JavaScript из событий Apple». Остров заметит это сам.",
+                "In Safari: Settings → Advanced → “Show features for web developers”, then Develop → “Allow JavaScript from Apple Events”. The island picks it up by itself.")
+            : L("В меню \(name): «Вид» → «Разработчикам» → «Разрешить JavaScript из событий Apple» (View → Developer → Allow JavaScript from Apple Events). Остров заметит это сам.",
+                "In the \(name) menu: View → Developer → Allow JavaScript from Apple Events. The island picks it up by itself.")
     }
 }
 

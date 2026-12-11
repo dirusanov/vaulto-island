@@ -1590,6 +1590,8 @@ struct EventDetailView: View {
 
 struct PlayerColumn: View {
     @ObservedObject private var media = MediaService.shared
+    @ObservedObject private var browserTabs = BrowserTabs.shared
+    @ObservedObject private var settings = AppSettings.shared
     @State private var hoverSource = false
 
     var body: some View {
@@ -1642,6 +1644,9 @@ struct PlayerColumn: View {
                     }
                     .buttonStyle(PressableStyle())
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
+                } else if let browser = tabsHintBrowser(now) {
+                    tabsHint(browser)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
                 } else {
                     TimelineView(.periodic(from: .now, by: 1)) { _ in
                         progress(now)
@@ -1780,6 +1785,57 @@ struct PlayerColumn: View {
             || MediaSource.safari.contains(MediaSource.owner(of: now))
         if isBrowser { return L("Сайт не переключает отсюда", "This site ignores skip") }
         return app.map { L("\($0) не переключает отсюда", "\($0) ignores skip") } ?? L("Плеер не переключает отсюда", "The player ignores skip")
+    }
+
+    /// Играет браузер, а вкладки острову не видны: одна строка с кнопкой «Включить» (закрывается ×).
+    private func tabsHintBrowser(_ now: NowPlaying) -> String? {
+        guard !settings.mediaTabsHintDismissed else { return nil }
+        let owner = MediaSource.owner(of: now)
+        guard BrowserTabs.supports(owner) else { return nil }
+        switch browserTabs.access[owner] {
+        case .needsPermission, .javaScriptOff, .automationDenied: return owner
+        default: return nil
+        }
+    }
+
+    private func tabsHint(_ browser: String) -> some View {
+        let name = NSWorkspace.shared.urlForApplication(withBundleIdentifier: browser)
+            .map { FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "") }
+            .map { $0.replacingOccurrences(of: " Browser", with: "").replacingOccurrences(of: "Google ", with: "")
+                .replacingOccurrences(of: "Microsoft ", with: "") } ?? ""
+        return HStack(spacing: 6) {
+            Button { Task { await BrowserTabs.shared.enable(browser) } } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "rectangle.stack")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text(L("Вкладки \(name)", "\(name) tabs"))
+                        .font(.system(size: 11, weight: .medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Spacer(minLength: 4)
+                    Text(L("Включить", "Turn On"))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Island.primary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableStyle())
+            Button { settings.mediaTabsHintDismissed = true } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .frame(width: 18, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableStyle())
+            .help(L("Не показывать — включить можно в настройках, раздел «Музыка»", "Don't show — you can turn it on in Settings → Media"))
+        }
+        .foregroundStyle(Island.secondary)
+        .padding(.leading, 10)
+        .padding(.trailing, 4)
+        .frame(height: 26)
+        .background(Capsule().fill(Island.fillStrong))
+        .help(L("Чтобы остров различал вкладки YouTube, Яндекс Музыки и др. и управлял нужной",
+                "So the island can tell YouTube, Yandex Music and other tabs apart and control the right one"))
     }
 
     /// Подпись для трека, который играет не в плеере, выбранном macOS: кнопки откроют источник.

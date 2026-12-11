@@ -50,6 +50,8 @@ final class AppSettings: ObservableObject {
 
     @Published var mediaPlayer: Bool { didSet { save(mediaPlayer, "mediaPlayer") } }
     @Published var mediaWings: Bool { didSet { save(mediaWings, "mediaWings") } }
+    /// Подсказку «Управлять вкладками браузера» закрыли крестиком.
+    @Published var mediaTabsHintDismissed: Bool { didSet { save(mediaTabsHintDismissed, "mediaTabsHintDismissed") } }
     /// Запись из Vaulto Note в крыльях и баннером в раскрытом острове.
     @Published var dictationWings: Bool { didSet { save(dictationWings, "dictationWings") } }
     @Published var systemTab: Bool { didSet { save(systemTab, "systemTab") } }
@@ -137,6 +139,7 @@ final class AppSettings: ObservableObject {
         meetingStartGlow = get("meetingStartGlow", true)
         mediaPlayer = get("mediaPlayer", true)
         mediaWings = get("mediaWings", true)
+        mediaTabsHintDismissed = get("mediaTabsHintDismissed", false)
         dictationWings = get("dictationWings", true)
         systemTab = get("systemTab", true)
         mirrorTab = get("mirrorTab", true)

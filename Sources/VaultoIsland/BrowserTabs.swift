@@ -1,4 +1,5 @@
 import AppKit
+import CoreServices
 import Foundation
 
 // Плееры во вкладках браузера — напрямую, мимо macOS.
@@ -37,8 +38,41 @@ struct BrowserTab: Equatable {
 }
 
 @MainActor
-final class BrowserTabs {
+final class BrowserTabs: ObservableObject {
     static let shared = BrowserTabs()
+
+    /// Может ли остров читать вкладки браузера — для подсказки в карточке и в настройках.
+    enum Access: Equatable {
+        case unknown            // ещё не спрашивали (или браузер не запущен)
+        case needsPermission    // macOS ещё не спрашивала, можно ли острову управлять браузером
+        case ok
+        case javaScriptOff      // в браузере выключено «Разрешить JavaScript из Apple Events»
+        case automationDenied   // macOS: Конфиденциальность → Автоматизация → браузер выключен
+        case noResponse         // браузер не ответил трижды подряд
+    }
+    @Published private(set) var access: [String: Access] = [:]
+
+    private func setAccess(_ value: Access, _ appID: String) {
+        guard access[appID] != value else { return }
+        let wasOK = access[appID] == .ok
+        access[appID] = value
+        // Только что включили — сразу спросить вкладки, не ждать очередного опроса.
+        if value == .ok, !wasOK {
+            blockedUntil[appID] = nil
+            Task { await MediaService.shared.refreshTabs(force: true) }
+        }
+    }
+
+    /// Демо-режим для снимков: подсказка «Управлять вкладками» без настоящего браузера.
+    func showDemoAccess(_ value: Access, for appID: String) { access[appID] = value }
+
+    /// Кнопка «Включить» (в карточке или в настройках): системный запрос «Автоматизация», затем проверка
+    /// JavaScript. Если остался шаг в самом браузере — показать, какой, в настройках.
+    func enable(_ appID: String) async {
+        let result = await recheck(appID, ask: true)
+        log("tabs: включение \(appID) → \(result)")
+        if result != .ok { SettingsWindowController.shared.show(pane: .media) }
+    }
 
     enum Action: String { case toggle, play, pause, next, previous }
 
@@ -65,11 +99,33 @@ final class BrowserTabs {
               NSRunningApplication.runningApplications(withBundleIdentifier: appID).isEmpty == false else { return nil }
         running.insert(appID)
         defer { running.remove(appID) }
+        // Системный запрос «разрешить управлять браузером» сам по себе не показываем: он выскочил бы
+        // посреди музыки, а osascript через 4 с всё равно бы закрылся. Просит кнопка «Включить».
+        switch await Self.automationPermission(appID, ask: false) {
+        case OSStatus(errAEEventWouldRequireUserConsent):
+            setAccess(.needsPermission, appID)
+            return nil
+        case OSStatus(errAEEventNotPermitted):
+            setAccess(.automationDenied, appID)
+            blockedUntil[appID] = Date().addingTimeInterval(60)
+            return nil
+        default:
+            break
+        }
         let safari = MediaSource.safari.contains(appID)
-        guard let output = await Self.osascript(Self.probeScript, args: [appID, safari ? "safari" : "chromium", Self.pageProbe, Self.mediaSites]) else {
+        let result = await Self.osascript(Self.probeScript, args: [appID, safari ? "safari" : "chromium", Self.pageProbe, Self.mediaSites])
+        guard let output = result.output else {
+            if Self.isAutomationDenied(result.error) {
+                log("tabs: \(appID) — нет разрешения «Автоматизация», работаю через macOS")
+                setAccess(.automationDenied, appID)
+                blockedUntil[appID] = Date().addingTimeInterval(10 * 60)
+                failures[appID] = 0
+                return nil
+            }
             failures[appID, default: 0] += 1
             if failures[appID, default: 0] >= 3 {
-                log("tabs: \(appID) не отвечает или нет разрешения «Автоматизация» — работаю через macOS 10 мин")
+                log("tabs: \(appID) не отвечает — работаю через macOS 10 мин")
+                setAccess(.noResponse, appID)
                 blockedUntil[appID] = Date().addingTimeInterval(10 * 60)
                 failures[appID] = 0
             }
@@ -78,9 +134,12 @@ final class BrowserTabs {
         failures[appID] = 0
         if output.hasPrefix("BLOCKED") {
             log("tabs: \(appID) — JavaScript из Apple Events выключен, работаю через macOS")
+            setAccess(.javaScriptOff, appID)
             blockedUntil[appID] = Date().addingTimeInterval(10 * 60)
             return nil
         }
+        // Ответ без медиа-вкладок ещё не доказывает, что JavaScript разрешён.
+        if !output.isEmpty { setAccess(.ok, appID) }
         let now = Date()
         return output.split(separator: "\n").compactMap { line -> BrowserTab? in
             guard let data = line.data(using: .utf8),
@@ -105,7 +164,7 @@ final class BrowserTabs {
     /// Нажать кнопку в конкретной вкладке. true — страница сказала, что нажала.
     func perform(_ action: Action, on tab: BrowserTab) async -> Bool {
         let safari = MediaSource.safari.contains(tab.appID)
-        let output = await Self.osascript(Self.commandScript, args: [tab.appID, safari ? "safari" : "chromium", tab.tabID, Self.pageCommand(action)])
+        let output = await Self.osascript(Self.commandScript, args: [tab.appID, safari ? "safari" : "chromium", tab.tabID, Self.pageCommand(action)]).output
         let done = output?.contains("\"done\":true") == true
         log("tabs: \(action.rawValue) → \(done ? "нажато" : "не получилось")")
         return done
@@ -113,26 +172,109 @@ final class BrowserTabs {
 
     // MARK: - osascript
 
-    private static func osascript(_ script: String, args: [String]) async -> String? {
+    /// Пользователь включил доступ и нажал «Проверить»: снять паузу и спросить браузер сразу —
+    /// безвредным `1` в активной вкладке, чтобы ответ был и без открытых медиа-сайтов.
+    /// Первый вызов показывает системный запрос «Разрешить управлять браузером».
+    /// `ask: false` — тихо (открыли настройки), `true` — по кнопке: может показать системный запрос.
+    @discardableResult
+    func recheck(_ appID: String, ask: Bool) async -> Access {
+        guard Self.supports(appID) else { return .unknown }
+        guard !NSRunningApplication.runningApplications(withBundleIdentifier: appID).isEmpty else {
+            setAccess(.unknown, appID)
+            return .unknown
+        }
+        switch await Self.automationPermission(appID, ask: ask) {
+        case OSStatus(errAEEventWouldRequireUserConsent):
+            setAccess(.needsPermission, appID)
+            return .needsPermission
+        case OSStatus(errAEEventNotPermitted):
+            setAccess(.automationDenied, appID)
+            return .automationDenied
+        default:
+            break
+        }
+        blockedUntil[appID] = nil
+        failures[appID] = 0
+        let safari = MediaSource.safari.contains(appID)
+        let result = await Self.osascript(Self.checkScript, args: [appID, safari ? "safari" : "chromium"])
+        let value: Access
+        if let output = result.output {
+            value = output.hasPrefix("BLOCKED") ? .javaScriptOff : output.hasPrefix("OK") ? .ok : .unknown
+        } else {
+            value = Self.isAutomationDenied(result.error) ? .automationDenied : .noResponse
+        }
+        log("tabs: проверка \(appID) → \(value)")
+        setAccess(value, appID)
+        return value
+    }
+
+    /// Разрешение macOS «Автоматизация» для острова → браузер. `ask: true` ждёт ответа пользователя,
+    /// поэтому всегда вне главного потока.
+    nonisolated static func automationPermission(_ appID: String, ask: Bool) async -> OSStatus {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                var target = AEAddressDesc()
+                let bytes = Array(appID.utf8)
+                let made = AECreateDesc(DescType(typeApplicationBundleID), bytes, bytes.count, &target)
+                guard made == noErr else { continuation.resume(returning: OSStatus(made)); return }
+                defer { AEDisposeDesc(&target) }
+                continuation.resume(returning: AEDeterminePermissionToAutomateTarget(
+                    &target, AEEventClass(typeWildCard), AEEventID(typeWildCard), ask))
+            }
+        }
+    }
+
+    /// -1743 errAEEventNotPermitted: в «Автоматизации» браузер для острова выключен.
+    private static func isAutomationDenied(_ error: String) -> Bool {
+        error.contains("-1743") || error.localizedCaseInsensitiveContains("not authorized") || error.contains("Not authorised")
+    }
+
+    private static let checkScript = #"""
+    function run(argv) {
+      const [appId, kind] = argv;
+      const app = Application(appId);
+      const windows = app.windows();
+      if (!windows.length) return 'NOWINDOW';
+      try {
+        if (kind === 'safari') app.doJavaScript('1', {in: windows[0].currentTab()});
+        else windows[0].activeTab().execute({javascript: '1'});
+      } catch (e) {
+        const m = String(e);
+        if (/turned off|Allow JavaScript|not allowed|JavaScript from Apple Events/i.test(m)) return 'BLOCKED';
+        throw e;
+      }
+      return 'OK';
+    }
+    """#
+
+    private static func osascript(_ script: String, args: [String]) async -> (output: String?, error: String) {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 let process = Process()
                 process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
                 process.arguments = ["-l", "JavaScript", "-"] + args
-                let input = Pipe(), output = Pipe()
+                let input = Pipe(), output = Pipe(), errors = Pipe()
                 process.standardInput = input
                 process.standardOutput = output
-                process.standardError = FileHandle.nullDevice
-                do { try process.run() } catch { continuation.resume(returning: nil); return }
+                process.standardError = errors
+                do { try process.run() } catch { continuation.resume(returning: (nil, "")); return }
                 input.fileHandleForWriting.write(Data(script.utf8))
                 try? input.fileHandleForWriting.close()
                 // Зависший браузер не должен держать остров: 4 с и хватит.
                 let killer = DispatchWorkItem { if process.isRunning { process.terminate() } }
                 DispatchQueue.global().asyncAfter(deadline: .now() + 4, execute: killer)
+                // stderr читаем параллельно: иначе полный буфер stderr может подвесить osascript.
+                var errorData = Data()
+                let group = DispatchGroup()
+                group.enter()
+                DispatchQueue.global().async { errorData = errors.fileHandleForReading.readDataToEndOfFile(); group.leave() }
                 let data = output.fileHandleForReading.readDataToEndOfFile()
                 process.waitUntilExit()
+                group.wait()
                 killer.cancel()
-                continuation.resume(returning: process.terminationStatus == 0 ? String(decoding: data, as: UTF8.self) : nil)
+                // Текст ошибки нужен только для кода -1743 — в лог не пишем (там может быть адрес страницы).
+                let error = String(decoding: errorData.prefix(2000), as: UTF8.self)
+                continuation.resume(returning: (process.terminationStatus == 0 ? String(decoding: data, as: UTF8.self) : nil, error))
             }
         }
     }
